@@ -211,28 +211,34 @@
         <div class="explain-grid">
           <article>
             <span>↔</span><h3>Mutual codes</h3>
-            <p>Both devices use a shared secret to generate matching time-based or counter-based codes. New channels use HMAC-SHA-256 with a 256-bit secret. Older channels still use HMAC-SHA-1.</p>
+            <p>Both devices use a shared secret to generate matching time-based or counter-based codes. New mutual channels use HMAC-SHA-256 with a 256-bit secret. Legacy mutual channels use HMAC-SHA-1.</p>
           </article>
           <article>
             <span>→</span><h3>One-way proof</h3>
             <p>The prover holds a private seed. The verifier checks each proof phrase against its current hash anchor and advances the anchor after a match.</p>
           </article>
-          <article><span>✦</span><h3>Optional context</h3><p>The creator can bind setup material to a context and then discard it. Both people re-enter it when generating or checking a code or proof; it is never stored or exported.</p></article>
+          <article>
+            <span>✦</span><h3>Optional context</h3>
+            <p>The creator can add a shared secret for both people to enter when they use the channel. The app keeps the context in page memory during setup and use.</p>
+          </article>
         </div>
         <div class="learn-details">
           <details open>
             <summary>How is a new channel set up?</summary>
-            <p>The recipient creates a pairing request. CircleSignal encrypts the CS3 setup code using HPKE with X-Wing (ML-KEM-768 and X25519) and AES-256-GCM. Both people compare fingerprints through a trusted contact method. Existing CS2 setup codes can still be imported with their original passphrase.</p>
+            <p>The recipient creates a pairing request. CircleSignal encrypts the CS3 setup code using HPKE with X-Wing (ML-KEM-768 and X25519), HKDF-SHA-256, and AES-256-GCM. Using a trusted contact method, the creator checks the request fingerprint before sharing the code, and the recipient checks the setup fingerprint before importing. Existing CS2 setup codes can still be imported with their original passphrase.</p>
           </details>
           <details>
             <summary>What does the encrypted vault protect?</summary>
-            <p>AES-256-GCM protects saved entries when the vault is locked. A generated 256-bit recovery code uses HKDF-SHA-256 to derive the key that wraps the vault key. A chosen password uses Argon2id. A compatible passkey can also unlock the vault through WebAuthn PRF. While the vault is unlocked, a compromised page, extension, browser profile, or device could access the saved secrets.</p>
+            <p>AES-256-GCM protects saved entries when the vault is locked. Vault v3 derives a key to wrap the vault key using HKDF-SHA-256 for a newly generated 256-bit recovery code or Argon2id for a chosen password. Older vaults use PBKDF2-HMAC-SHA-256 for recovery until they upgrade. A compatible passkey can also unlock the vault through WebAuthn PRF. While the vault is unlocked, a compromised page, extension, browser profile, or device could access the saved secrets.</p>
           </details>
           <details>
             <summary>How does a one-way proof work?</summary>
             <p>The verifier hashes the value encoded in the phrase with SHA-256 and compares the truncated result with its current anchor. After a match, the phrase’s value becomes the next anchor on that device. The 5–10 word phrase length sets the search space. An older backup can restore an earlier anchor.</p>
           </details>
-          <details><summary>How is the context secret handled?</summary><p>At creation, PBKDF2-HMAC-SHA256 uses the context and an independent random salt for each device to wrap its secret, seed, or anchor. The creator’s input is then cleared. Setup codes and the encrypted vault retain only the salt and wrapped material. Both people re-enter the context when generating or checking a code or proof. Even if both omit it or enter the same wrong value, their independently salted material does not match. Leaving context empty at creation preserves normal context-free behavior.</p></details>
+          <details>
+            <summary>How is the context secret handled?</summary>
+            <p>When a new channel uses a context, PBKDF2-HMAC-SHA-256 derives a key from it and a separate random salt for each device. CircleSignal uses HMAC-SHA-256 to derive a mask for that device’s secret, proof seed, or anchor. Setup packages and vault entries carry the salt and masked material, and both people enter the context when using the channel. An omitted or incorrect context produces unrelated results. Short codes can still match by chance.</p>
+          </details>
         </div>
       </section>
     </section>
