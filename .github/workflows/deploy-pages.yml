@@ -36,6 +36,7 @@ jobs:
     if: ${{ github.event_name != 'pull_request' }}
     needs: validate
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -57,6 +58,21 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: .
+      - name: Wait for the uploaded Pages artifact
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages"
+          for attempt in {1..10}; do
+            if artifact_id=$(gh api "$endpoint" --jq '.artifacts[] | select(.expired == false) | .id') && [[ -n "$artifact_id" ]]; then
+              echo "Pages artifact ${artifact_id} is available."
+              exit 0
+            fi
+            if (( attempt < 10 )); then sleep 3; fi
+          done
+          echo "::error::The uploaded github-pages artifact did not become visible in the workflow run."
+          exit 1
       - id: deployment
         name: Deploy the immutable Pages artifact
         uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5
