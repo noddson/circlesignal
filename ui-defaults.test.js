@@ -17,6 +17,13 @@ test("simple mode keeps the shared responsive header width", () => {
   assert.doesNotMatch(styles, /\.simple-header\.site-header\{[^}]*width:auto/);
 });
 
+test("homepage trust labels stay separated in plain text", () => {
+  const html = readFileSync("index.html", "utf8");
+  const [, trustLine] = html.match(/<div class="hero-trust">([\s\S]*?)<\/div>/);
+  const plainText = trustLine.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  assert.equal(plainText, "Private by design · Post-quantum-encryption ready · No account · Works offline");
+});
+
 test("the version footer uses a mobile-responsive disclosure", () => {
   const html = readFileSync("index.html", "utf8");
   const app = readFileSync("app.js", "utf8");
