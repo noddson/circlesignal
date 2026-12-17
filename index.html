@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="brand-icon.css">
   <link rel="stylesheet" href="simple-mode-mobile.css">
+  <script defer src="vendor/jsQR.js"></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -95,7 +96,7 @@
       <div class="eyebrow">A private signal for your closest circle.</div>
       <h1>Check it’s really them.</h1>
       <p>Compare a mutual rotating code, or use a one-way proof that only one person can generate.</p>
-      <div class="hero-trust"><span>Private by design</span><i></i><span>No account</span><i></i><span>Works offline after loading</span></div>
+      <div class="hero-trust"><div class="hero-trust-group"><span>Private by design</span><i></i><span>Post-quantum-encryption ready</span></div><i class="hero-trust-divider"></i><div class="hero-trust-group"><span>No account</span><i></i><span>Works offline</span></div></div>
     </section>
 
     <section class="workspace" aria-label="CircleSignal workspace">
@@ -114,7 +115,7 @@
         <div id="setup-start">
           <div class="panel-heading">
             <div><p class="step-label">New relationship</p><h2>Create a trust channel</h2><p>Mutual codes compare a shared secret. One-way proofs keep generation power on one device.</p></div>
-            <button class="text-button" id="show-import" type="button">I have a setup code</button>
+            <button class="text-button" id="show-import" type="button">Join a channel</button>
           </div>
 
           <div class="form-grid">
@@ -145,14 +146,18 @@
             </div>
           </div>
 
+          <label class="field full-field"><span>Their pairing request</span><textarea id="pairing-request" rows="3" spellcheck="false" placeholder="CSR3-…"></textarea><small>Ask the other person to open Join a channel and create a pairing request.</small></label>
+          <div id="verify-pairing-request" class="setup-auth-box" hidden><div><strong>Pairing request fingerprint</strong><code id="pairing-request-fingerprint"></code><p>Ask the recipient to read their fingerprint using a separate, trusted method.</p><label class="remember-row"><input id="pairing-request-confirmed" type="checkbox"><span>Every character matches</span></label></div></div>
           <label class="remember-row save-row"><input id="save-channel" type="checkbox" disabled><span><strong>Save in encrypted vault</strong><small id="save-help">Create or unlock the vault first. Otherwise this entry lasts only until reload.</small></span></label>
-          <button id="create-channel" class="primary-button" type="button">Create private channel <span aria-hidden="true">→</span></button>
+          <button id="create-channel" class="primary-button" type="button" disabled>Create private channel <span aria-hidden="true">→</span></button>
         </div>
 
         <div id="import-view" hidden>
-          <div class="panel-heading"><div><p class="step-label">Join a channel</p><h2>Import their setup code</h2><p>New setup codes are encrypted and authenticated by a separate one-time passphrase.</p></div></div>
-          <label class="field full-field"><span>Setup code</span><textarea id="import-code" rows="4" spellcheck="false" placeholder="CS2-…"></textarea><small>Scan or paste the authenticated encrypted setup package beginning with CS2-.</small></label>
-          <label class="field full-field setup-passphrase-input"><span>One-time setup passphrase</span><input id="import-setup-passphrase" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Enter all eight words"><small>Get these eight words separately from the creator. They are never included in the setup code or QR.</small></label>
+          <div class="panel-heading"><div><p class="step-label">Join a channel</p><h2>Import their setup code</h2><p>Create a pairing request to receive a new post-quantum encrypted setup code.</p></div></div>
+          <button id="create-pairing-request" class="secondary-button" type="button">Create pairing request</button>
+          <div id="pairing-request-output" class="setup-auth-box" hidden><div><strong>Your pairing request</strong><p>Send the request to the creator and keep this tab open. Read your fingerprint to them using a separate, trusted method.</p><button id="copy-pairing-request" class="text-button" type="button">Copy pairing request</button><strong>Pairing request fingerprint</strong><code id="recipient-pairing-fingerprint"></code></div></div>
+          <label class="field full-field"><span>Setup code</span><textarea id="import-code" rows="4" spellcheck="false" placeholder="CS3-…"></textarea><small>Scan or paste their setup code. Existing CS2 codes can still be imported.</small></label>
+          <label id="import-setup-passphrase-field" class="field full-field setup-passphrase-input" hidden><span>One-time setup passphrase</span><input id="import-setup-passphrase" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Enter all eight words"><small>For an existing CS2 code, get the eight words separately from its creator.</small></label>
           <div class="camera-scan-prompt"><div><strong>Scan from another device</strong><small>The camera remains off until you enable it. Frames stay on this device and are never saved.</small></div><button id="start-scanner" class="secondary-button" type="button">Enable camera scanner</button></div>
           <div id="scanner-view" class="scanner-view" hidden>
             <div class="scanner-video"><video id="scanner-video" playsinline muted aria-label="Camera preview for QR scanning"></video><span class="scanner-frame" aria-hidden="true"></span></div>
@@ -167,9 +172,8 @@
           <div class="success-icon" aria-hidden="true">✓</div>
           <div><p class="step-label">Channel ready</p><h3>Share these setup details once</h3><p id="share-instruction"></p></div>
           <div class="secret-box"><code id="setup-code"></code><div class="secret-actions"><button id="copy-setup" class="icon-button" type="button" aria-label="Copy setup code">Copy</button><button id="show-setup-qr" class="icon-button" type="button">Show QR</button></div></div>
-          <div class="setup-auth-box setup-passphrase-box"><div><strong>One-time setup passphrase</strong><code id="setup-passphrase"></code><p>Read or transcribe these eight words separately from the setup code. They are not saved and disappear when you leave this screen.</p></div></div>
-          <div class="setup-auth-box setup-fingerprint-box"><div><strong>Setup fingerprint</strong><code id="setup-fingerprint"></code><p>After they enter the passphrase, compare this short code before they confirm the import.</p></div></div>
-          <div id="setup-qr-panel" class="setup-qr-panel" hidden><canvas id="setup-qr" role="img" aria-label="QR code containing the encrypted setup code"></canvas><div><strong>Scan once on the other device</strong><p>This QR contains only the encrypted setup package. It never contains the one-time passphrase or context.</p><button id="hide-setup-qr" class="text-button" type="button">Hide QR code</button></div></div>
+          <div class="setup-auth-box setup-fingerprint-box"><div><strong>Setup fingerprint</strong><code id="setup-fingerprint"></code><p>Read this fingerprint to the recipient using a separate, trusted method before they confirm the import.</p></div></div>
+          <div id="setup-qr-panel" class="setup-qr-panel" hidden><canvas id="setup-qr" role="img" aria-label="QR code containing the encrypted setup code"></canvas><div><strong>Scan once on the other device</strong><p>This QR contains the setup package encrypted for the recipient’s pairing request.</p><button id="hide-setup-qr" class="text-button" type="button">Hide QR code</button></div></div>
           <div class="button-row share-actions"><button id="cancel-share" class="secondary-button" type="button">Start over</button><button id="finish-setup" class="primary-button" type="button">Continue to codes</button></div>
         </div>
         <div id="setup-error" class="notice error" role="alert" hidden></div>
@@ -223,11 +227,12 @@
       <p class="step-label">Encrypted storage</p><h2 id="vault-dialog-title">Create vault</h2><p id="vault-dialog-copy" class="dialog-copy"></p>
       <button id="vault-device-submit" class="device-unlock-button" type="button" hidden>Unlock with this device</button>
       <div id="vault-unlock-divider" class="dialog-divider" hidden><span>or use recovery password or code</span></div>
+      <label id="vault-custom-password-option" class="remember-row" hidden><input id="vault-custom-password" type="checkbox"><span><strong>Choose my own recovery password</strong><small>By default, CircleSignal generates a 256-bit recovery code.</small></span></label>
       <label id="vault-password-field" class="field"><span>Recovery password or code</span><input id="vault-passphrase" type="password" autocomplete="current-password" required><small id="vault-password-help">For a new vault, use at least 8 characters. Weak and common values are allowed with a warning; a long, unique password is strongly recommended.</small></label>
       <div id="vault-password-strength" class="password-strength" role="status" aria-live="polite" hidden></div>
       <label id="vault-confirm-field" class="field"><span>Confirm recovery password</span><input id="vault-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
-      <div id="vault-generated-recovery-note" class="generated-recovery-note" hidden><strong>CircleSignal will generate your recovery code</strong><small>After passkey setup, a 160-bit recovery code will be shown once so you can save or download it.</small></div>
-      <label id="vault-device-option" class="remember-row device-unlock-option" hidden><input id="vault-device-unlock" type="checkbox"><span><strong>Use device unlock</strong><small>Use a passkey with Face ID, fingerprint, or your device passcode. CircleSignal will generate the separate recovery code.</small></span></label>
+      <div id="vault-generated-recovery-note" class="generated-recovery-note" hidden><strong>Save your recovery code before creating the vault</strong><small>Keep a private copy so you can restore your vault on another device.</small></div>
+      <label id="vault-device-option" class="remember-row device-unlock-option" hidden><input id="vault-device-unlock" type="checkbox"><span><strong>Use device unlock</strong><small>Use a passkey with Face ID, fingerprint, or your device passcode.</small></span></label>
       <div id="vault-error" class="notice error" role="alert" hidden></div>
       <div class="button-row"><button id="vault-cancel" class="secondary-button" type="button">Cancel</button><button id="vault-submit" class="primary-button" type="submit">Create encrypted vault</button></div>
     </form>
@@ -324,11 +329,12 @@
       <p class="step-label">Encrypted storage</p><h2>Change vault recovery</h2>
       <p class="dialog-copy">Your saved channels and photos will be re-encrypted with a fresh key and recovery secret.</p>
       <label class="field"><span>Current recovery password or code</span><input id="current-vault-password" type="password" autocomplete="current-password" required></label>
+      <label class="remember-row"><input id="change-custom-password" type="checkbox"><span><strong>Choose my own recovery password</strong><small>By default, CircleSignal generates a new 256-bit recovery code.</small></span></label>
       <label id="new-vault-password-field" class="field"><span>New recovery password</span><input id="new-vault-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Use at least 8 characters. Weak or common values are allowed with a warning; a long, unique password or passphrase is much safer.</small></label>
       <div id="change-password-strength" class="password-strength" role="status" aria-live="polite" hidden></div>
       <label id="confirm-new-vault-password-field" class="field"><span>Confirm new recovery password</span><input id="confirm-new-vault-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
-      <div id="change-generated-recovery-note" class="generated-recovery-note" hidden><strong>CircleSignal will generate a new recovery code</strong><small>After device confirmation, a 160-bit recovery code will be shown once so you can save or download it.</small></div>
-      <label id="change-device-option" class="remember-row device-unlock-option" hidden><input id="change-device-unlock" type="checkbox"><span><strong>Use device unlock</strong><small id="change-device-copy">Use a passkey with Face ID, fingerprint, or your device passcode. CircleSignal will generate the separate recovery code.</small></span></label>
+      <div id="change-generated-recovery-note" class="generated-recovery-note" hidden><strong>Save your new recovery code before changing recovery</strong><small>Keep a private copy so you can restore your vault on another device.</small></div>
+      <label id="change-device-option" class="remember-row device-unlock-option" hidden><input id="change-device-unlock" type="checkbox"><span><strong>Use device unlock</strong><small id="change-device-copy">Use a passkey with Face ID, fingerprint, or your device passcode.</small></span></label>
       <div id="change-password-error" class="notice error" role="alert" hidden></div>
       <div class="button-row"><button id="change-password-cancel" class="secondary-button" type="button">Cancel</button><button id="change-password-submit" class="primary-button" type="submit">Change recovery</button></div>
     </form>
@@ -337,11 +343,11 @@
   <dialog id="recovery-code-dialog" class="vault-dialog recovery-code-dialog">
     <form method="dialog" id="recovery-code-form">
       <p class="step-label">One-time recovery</p><h2>Save your recovery code</h2>
-      <p class="dialog-copy">This code can unlock the vault if the passkey is unavailable. CircleSignal will remove it from this page when you continue and cannot show it again.</p>
+      <p class="dialog-copy">You can use this code to unlock or restore your vault. Save it before continuing.</p>
       <div class="recovery-code-box"><code id="recovery-code-value"></code></div>
       <button id="download-recovery-code" class="secondary-button full" type="button">Download recovery code</button>
       <label class="remember-row recovery-code-check"><input id="recovery-code-saved" type="checkbox"><span><strong>I saved this recovery code somewhere private</strong><small>The downloaded file is not encrypted. Protect it from other people and cloud-sync exposure.</small></span></label>
-      <div class="button-row"><button id="recovery-code-close" class="primary-button" type="submit" disabled>Continue</button></div>
+      <div class="button-row"><button id="recovery-code-cancel" class="secondary-button" type="button">Cancel</button><button id="recovery-code-close" class="primary-button" type="submit" disabled>Continue</button></div>
     </form>
   </dialog>
 

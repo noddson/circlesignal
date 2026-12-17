@@ -2,7 +2,7 @@ import { encodeCrockfordBase32 } from "./otp.js";
 
 export const VAULT_PASSWORD_MIN_LENGTH = 8;
 export const VAULT_PASSWORD_MAX_LENGTH = 128;
-export const GENERATED_RECOVERY_CODE_BYTES = 20;
+export const GENERATED_RECOVERY_CODE_BYTES = 32;
 
 const COMMON_VALUES = new Set([
   "123456", "12345678", "123456789", "1234567890", "111111", "000000",
@@ -17,7 +17,8 @@ const COMMON_VALUES = new Set([
   "pssword", "pssw0rd", "qazwsx", "1q2w3e4r", "1qaz2wsx", "zaq12wsx",
 ]);
 
-const GENERATED_CODE_PATTERN = /^CSVR-(?:[0-9A-HJKMNP-TV-Z]{4}-){7}[0-9A-HJKMNP-TV-Z]{4}$/;
+const LEGACY_RECOVERY_CODE = /^CSVR-(?:[0-9A-HJKMNP-TV-Z]{4}-){7}[0-9A-HJKMNP-TV-Z]{4}$/;
+const RECOVERY_CODE = /^CSVR-(?:[0-9A-HJKMNP-TV-Z]{4}-){12}[0-9A-HJKMNP-TV-Z]{3}[0G]$/;
 
 function characterLength(value) { return [...value].length; }
 
@@ -60,7 +61,14 @@ function predictablePasswordProblem(value) {
 }
 
 export function isGeneratedVaultRecoveryCode(value) {
-  return GENERATED_CODE_PATTERN.test(String(value || "").trim().toUpperCase());
+  const normalized = String(value || "").trim().toUpperCase();
+  return RECOVERY_CODE.test(normalized) || LEGACY_RECOVERY_CODE.test(normalized);
+}
+
+export function normalizeCurrentRecoveryCode(value) {
+  const normalized = value.trim().toUpperCase();
+  if (!RECOVERY_CODE.test(normalized)) throw new Error("Enter the full 256-bit recovery code for this vault.");
+  return normalized;
 }
 
 export function generateVaultRecoveryCode(randomBytes = null) {
@@ -73,7 +81,7 @@ export function generateVaultRecoveryCode(randomBytes = null) {
 export function assessVaultPassword(password) {
   const value = String(password || "").normalize("NFC");
   if (isGeneratedVaultRecoveryCode(value)) {
-    return { acceptable: true, label: "Excellent", level: 4, problem: "", warning: "", message: "Excellent — device-generated 160-bit recovery code." };
+    return { acceptable: true, label: "Excellent", level: 4, problem: "", warning: "", message: "Excellent — recovery code format." };
   }
   const length = characterLength(value);
   if (length < VAULT_PASSWORD_MIN_LENGTH) {

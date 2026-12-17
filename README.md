@@ -1,6 +1,6 @@
 # CircleSignal
 
-CircleSignal is a client-only HOTP/TOTP application. It has no backend, but it must be served over HTTP rather than opened through a `file://` URL.
+CircleSignal is a client-only verification app with rotating codes, one-way proofs, and hybrid post-quantum channel setup. Serve it over HTTPS or use HTTP on `localhost` for development. Once the page has loaded, channel setup, code verification, and the local vault run offline. Google Drive backup and restore require a connection.
 
 ## Run locally
 
@@ -34,26 +34,30 @@ This notice describes intended product limitations; it is not legal advice and d
 
 CircleSignal is available without payment. Anyone who wants to support continued development can make an optional [pay-what-you-want contribution](https://paypal.me/noddson).
 
-## QR setup exchange
+## Channel setup exchange
 
-- New channels use an authenticated `CS2-` setup package. CircleSignal generates a random eight-word one-time setup passphrase, derives an AES-256-GCM key with PBKDF2-HMAC-SHA256, a random 128-bit salt, and 600,000 iterations, and encrypts the complete setup payload. The passphrase is never included in the setup code or QR.
-- Send the encrypted setup code and its one-time passphrase through separate methods. After authenticated decryption, both devices display the same 48-bit SHA-256 setup fingerprint in a visually distinct format such as `9F2A-C71D-84B6`; the importer must explicitly confirm that every character matches before the channel is accepted.
-- The setup passphrase and fingerprint are cleared when the creator leaves the sharing screen. The importer clears the passphrase immediately after successful decryption. They are never persisted in the vault. A copied setup package can still be decrypted later by anyone who obtains its passphrase, so “one-time” describes the intended exchange rather than guaranteed erasure of copies.
+1. The recipient opens **Join a channel** and creates a `CSR3-` pairing request. They copy it to the creator and keep the same tab open so it retains the temporary private key.
+2. The creator pastes the request and compares its fingerprint with the recipient through a separate, trusted contact method. Confirm the match before creating the encrypted `CS3-` reply.
+3. The recipient pastes or scans the reply and compares its setup fingerprint with the creator through a trusted contact method before accepting the channel.
+
+- `CS3-` uses [HPKE](https://www.rfc-editor.org/rfc/rfc9180.html) with the [X-Wing draft KEM](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/), which combines ML-KEM-768 and X25519, plus HKDF-SHA-256 and AES-256-GCM. The HPKE context binds the recipient request. The fingerprints use domain-separated 96-bit truncated SHA-256 hashes of the request and of the request and reply together. Both comparisons are required for the parties to authenticate the exchange.
+- The recipient private key lives only in the setup tab and is released on import, cancellation, vault locking, navigation, or request replacement. If the tab reloads or the key is gone, create a new request. The vault saves the accepted channel when requested.
+- Existing `CS2-` packages can still be opened with their original eight-word passphrase and fingerprint check. Existing saved channels retain their original protocol. To move an older channel to the new exchange, create a fresh pair on both devices.
 - **Show QR** renders only the encrypted setup package locally. The QR is hidden until requested and cleared from its canvas when hidden or when setup finishes.
 - On import, **Enable camera scanner** requests camera permission only after the button is pressed. It prefers the browser's native QR detector and falls back to the locally vendored `jsQR` decoder.
 - Camera frames are processed only in page memory, are never uploaded or saved, and capture stops after a successful scan, cancellation, tab change, page hiding, or navigation.
 - Camera access requires HTTPS or `localhost`. Pasting the setup code remains available if permission is denied or no camera is present.
-- Only authenticated `CS2-` setup codes are accepted. Earlier unauthenticated setup formats are rejected.
-
-The QR encoder and fallback decoder are vendored for offline use. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The cryptography bundle, QR encoder, and fallback decoder are vendored for offline use. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Encrypted local vault
 
-Saved channels are stored in IndexedDB as an AES-256-GCM ciphertext. New vaults use a random 256-bit data-encryption key. A user-chosen recovery password must contain 8–128 characters. CircleSignal checks it locally against common values, predictable suffixes, sequences, and repeated patterns, and shows a live Weak, Good, Strong, or Excellent rating. Values that meet the 8-character minimum remain the user’s choice: Weak and Good values are accepted with clear guidance that a longer, unique password is safer. It does not require arbitrary mixtures of uppercase letters, lowercase letters, numbers, and symbols. The recovery password or code is processed locally with PBKDF2-HMAC-SHA256, a random 128-bit salt, and 600,000 iterations; that derived key wraps the random vault key. Neither the recovery secret nor any unwrapped key is persisted. A saved channel's locally resized contact photo is part of the encrypted ciphertext.
+Vault v3 encrypts saved channels and contact photos in IndexedDB with AES-256-GCM and a random 256-bit data key. The default recovery method generates a 256-bit `CSVR-…` code, then uses HKDF-SHA-256 and a random 128-bit salt to derive its wrapping key. Save or download the code before creating the vault or changing recovery. The downloaded text file contains the plaintext code. Protect it as you would a password.
 
-On compatible secure browsers, vault creation can also register a local passkey and use the WebAuthn PRF extension after system user verification. The 32-byte PRF result is passed through HKDF and wraps the same random vault key, allowing Face ID, fingerprint, or device-passcode unlock. When passkey access is selected, CircleSignal generates a separate 160-bit `CSVR-…` recovery code on the device instead of asking the user to invent a password. It shows the code after successful vault creation or credential change and offers a one-time local text-file download. The code is removed from the page when the user confirms it was saved and cannot be displayed again. The downloaded file is not encrypted and must be protected. CircleSignal stores only the credential ID, random PRF input, KDF salt, and wrapped vault key—not biometric data, a device passcode, the PRF secret, or the plaintext recovery code. Actual PRF support is established only when the browser and passkey provider successfully create the device-unlock credential.
+You can choose a recovery password of 8–128 characters. CircleSignal checks it locally for common and predictable values and uses Argon2id with 64 MiB, three passes, one lane, and a fresh 128-bit salt. Prefer a long, unique password if you choose this option. Compatible browsers can also enable passkey unlock. WebAuthn PRF provides a 32-byte secret that HKDF uses to derive a device wrapping key. CircleSignal persists the encrypted data key and the public credential metadata needed for unlock. The browser and passkey provider perform system user verification.
 
-The gear beside the vault control opens vault options. Vault recovery can be changed there, and device unlock can be enabled or removed. The current recovery password or code is verified before saved entries are re-encrypted with a fresh vault key and salt. Keeping device unlock enabled also requires system user verification and creates a new one-time recovery code. A failed verification, passkey operation, or encryption attempt leaves the previous vault record intact.
+Existing vaults and Drive backups using v1 or v2 upgrade to v3 after a successful recovery password or code unlock. The migration preserves entries, counters, proof state, photos, and audit history. For a v2 vault with device unlock, it keeps the existing data key so the passkey wrapper still works. Explicitly changing recovery through vault options rotates the data key and allows you to configure device unlock. If you use Drive backups, create a fresh backup after the upgrade. Previously copied backups retain their original protection.
+
+If the browser cannot complete the upgrade during unlock, it opens the verified legacy vault. You can switch to a generated recovery code under **Vault options** → **Change vault recovery**.
 
 The same gear controls automatic secure locking. It defaults to 10 minutes of inactivity, with choices of 3, 5, 10, 15, 20, 30, 45, or 60 minutes, plus Never. Selecting Never requires a separate warning and confirmation because it is inadvisable on a device another person may access. Foreground and background time use the same inactivity clock; backgrounding does not introduce a separate deadline or reset the selected interval. Manual, inactivity, and page-exit locking all use one routine that stops the camera, clears sensitive inputs and rendered output (including codes, phrases, fingerprints, photos, and lists), removes dynamic event-bearing children, clears proof/context caches and pending operations, disconnects the in-memory Google Drive token, discards decrypted entries, and drops the vault-key reference. Passkey unlock makes returning to the encrypted vault practical. JavaScript cannot guarantee immediate physical-memory zeroization because garbage collection is controlled by the runtime.
 
@@ -71,7 +75,7 @@ This protects secrets **at rest** while the vault is locked or the browser is cl
 
 WebAuthn PRF binds the device-unlock wrapping secret to a passkey and requires the browser's system user-verification ceremony. It does not turn the static site into a native keychain: after a successful unlock, the page's JavaScript runtime still receives a usable in-memory vault key.
 
-Keep any setup backup and its one-time passphrase safe and separate. Also protect the vault recovery password or downloaded recovery-code file. Browser data can be cleared, and there is no recovery service for these secrets.
+Protect the vault recovery password or downloaded recovery-code file. Browser data can be cleared, and there is no recovery service for these secrets.
 
 ## Google Drive encrypted backup
 
@@ -88,9 +92,8 @@ Access tokens are held only in page memory and are discarded when the vault secu
 
 ## Trust models
 
-- Mutual HOTP/TOTP stores the same secret on both devices, so either device can generate the same code.
+- Mutual time-based and counter-based channels store the same secret on both devices. New pairs use HMAC-SHA-256 with 256-bit secrets. Existing mutual pairs keep HMAC-SHA-1 for compatibility until both devices replace the pair.
 - One-way proof gives the prover a private hash-chain seed and the verifier only the current anchor. An accepting verifier advances its own local anchor so that same state rejects the phrase afterward; this is not global replay prevention and can be undone by state rollback or replacement. New channels require 5 to 10 words: 5 (Good, 55 bits), 6 (Strong, 66 bits), 7 (Great, 77 bits), 8 (Excellent, 88 bits), 9 (Fantastic, 99 bits), or 10 (Legendary, 110 bits). Four-word proofs and setup imports are rejected as too weak.
-- The generated one-time setup passphrase authenticates and encrypts the initial setup package. It is separate from both the vault recovery secret and the optional per-use context. It confirms possession of the independently transferred setup passphrase, not a person's legal identity, and it cannot prevent real-time relay or compromise of both transfer methods.
 - Context is an optional shared secret fixed by the creator. PBKDF2-HMAC-SHA256 (600,000 rounds) combines it with a different random salt for each device and wraps that device's secret, seed, or anchor. The creator's input is then discarded. Setup codes and vault entries contain only the salt and wrapped material, never the context value.
 - Both people re-enter the context only when generating or checking a code or proof. If both omit a configured context—or enter the same wrong value—the independently salted material produces unrelated codes or proofs. If the creator leaves context blank, the channel preserves normal context-free HOTP/TOTP or hash-chain behavior.
 - A context is closer to an additional secret than a public cryptographic salt. Use a strong, memorable value if relying on it: someone with setup material and an observed valid code may be able to test context guesses offline.

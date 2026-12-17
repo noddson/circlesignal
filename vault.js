@@ -1,6 +1,7 @@
 import { decodeBase64Url, encodeBase64Url } from "./otp.js";
-import { assessVaultPassword, VAULT_PASSWORD_MAX_LENGTH, VAULT_PASSWORD_MIN_LENGTH } from "./vault-password.js";
+import { assessVaultPassword, normalizeCurrentRecoveryCode, VAULT_PASSWORD_MAX_LENGTH, VAULT_PASSWORD_MIN_LENGTH } from "./vault-password.js";
 import { validateAuditLog } from "./audit-log.js";
+import { argon2idAsync } from "./vendor/browser-crypto.mjs";
 
 export { VAULT_PASSWORD_MAX_LENGTH, VAULT_PASSWORD_MIN_LENGTH } from "./vault-password.js";
 
@@ -10,10 +11,14 @@ const RECORD_ID = "primary";
 export const VAULT_ITERATIONS = 600_000;
 const AAD_V1 = new TextEncoder().encode("CircleSignalVault/v1");
 const AAD_V2 = new TextEncoder().encode("CircleSignalVault/v2");
+const AAD_V3 = new TextEncoder().encode("CircleSignalVault/v3");
 const PASSWORD_WRAP_AAD = new TextEncoder().encode("CircleSignalVault/password-wrap/v1");
 const DEVICE_WRAP_AAD = new TextEncoder().encode("CircleSignalVault/device-wrap/v1");
 const DEVICE_KDF_INFO = new TextEncoder().encode("CircleSignalVault/WebAuthn-PRF/v1");
 const MAX_VAULT_CIPHERTEXT_CHARACTERS = 24 * 1024 * 1024;
+const PASSWORD_KDF = Object.freeze({ kdf: "Argon2id", memoryKiB: 65_536, passes: 3, lanes: 1 });
+const RECOVERY_CODE_KDF = "HKDF-SHA256";
+const RECOVERY_CODE_INFO = new TextEncoder().encode("CircleSignalVault/recovery-code/v3");
 
 export function vaultPassphraseProblem(passphrase) {
   return assessVaultPassword(passphrase).problem;
@@ -63,10 +68,11 @@ export function validateVaultBackupRecord(record) {
       ...encrypted,
     };
   }
-  if (!supportedV2(record) || record.cipher !== "AES-256-GCM") throw new Error("The backup uses an unsupported vault format.");
+  if ((!supportedV2(record) && !supportedV3(record)) || record.cipher !== "AES-256-GCM") throw new Error("The backup uses an unsupported vault format.");
+  const kdf = record.version === 2 ? { kdf: "PBKDF2-HMAC-SHA256", iterations: VAULT_ITERATIONS }
+    : record.password.kdf === RECOVERY_CODE_KDF ? { kdf: RECOVERY_CODE_KDF } : PASSWORD_KDF;
   const password = {
-    kdf: "PBKDF2-HMAC-SHA256",
-    iterations: VAULT_ITERATIONS,
+    ...kdf,
     salt: checkedBase64Url(record.password.salt, "passphrase salt", 16),
     wrappedKey: checkedWrappedKey(record.password.wrappedKey, "passphrase-wrapped key"),
   };
@@ -85,7 +91,7 @@ export function validateVaultBackupRecord(record) {
       wrappedKey: checkedWrappedKey(record.device.wrappedKey, "device-wrapped key"),
     };
   }
-  return { id: RECORD_ID, version: 2, cipher: "AES-256-GCM", password, ...(device ? { device } : {}), ...encrypted };
+  return { id: RECORD_ID, version: record.version, cipher: "AES-256-GCM", password, ...(device ? { device } : {}), ...encrypted };
 }
 
 function openDatabase() {
@@ -97,14 +103,18 @@ function openDatabase() {
   });
 }
 
-async function withStore(mode, action) {
+async function withStore(mode, action, onResult) {
   const database = await openDatabase();
   try {
     return await new Promise((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, mode);
-      const request = action(transaction.objectStore(STORE_NAME));
+      const store = transaction.objectStore(STORE_NAME);
+      const request = action(store);
       let result;
-      request.onsuccess = () => { result = request.result; };
+      request.onsuccess = () => {
+        result = request.result;
+        onResult?.(result, store);
+      };
       request.onerror = () => reject(request.error);
       transaction.oncomplete = () => resolve(result);
       transaction.onerror = () => reject(transaction.error);
@@ -113,6 +123,16 @@ async function withStore(mode, action) {
   } finally {
     database.close();
   }
+}
+
+async function writeVaultRecord(next, expected) {
+  let written = false;
+  await withStore("readwrite", (store) => store.get(RECORD_ID), (current, store) => {
+    if (current?.iv !== expected?.iv || current?.version !== expected?.version || current?.ciphertext !== expected?.ciphertext) return;
+    store.put(next);
+    written = true;
+  });
+  if (!written) throw new Error("The vault changed while saving. Unlock the latest vault and try again.");
 }
 
 export async function getVaultRecord() {
@@ -222,104 +242,160 @@ function supportedV2(record) {
     && record.password?.wrappedKey;
 }
 
+function supportedV3(record) {
+  if (record?.version !== 3 || record.cipher !== "AES-256-GCM" || !record.password?.wrappedKey) return false;
+  const password = record.password;
+  return password.kdf === RECOVERY_CODE_KDF || Object.entries(PASSWORD_KDF).every(([key, value]) => password[key] === value);
+}
+
+function payloadAad(record) {
+  if (supportedV1(record)) return AAD_V1;
+  if (supportedV2(record)) return AAD_V2;
+  if (supportedV3(record)) return AAD_V3;
+  throw new Error("No supported encrypted vault was found.");
+}
+
 async function decryptPayloadForRecord(record, key) {
-  return decryptVaultPayload(record, key, record.version === 2 ? AAD_V2 : AAD_V1);
+  return decryptVaultPayload(record, key, payloadAad(record));
 }
 
-async function makeV2Record(passphrase, entries, deviceAccess = null, auditLog = []) {
-  const rawDataKey = crypto.getRandomValues(new Uint8Array(32));
-  const dataKey = await importDataKey(rawDataKey);
-  const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
-  const passwordKey = await deriveVaultKey(passphrase, passwordSalt);
-  const password = {
-    kdf: "PBKDF2-HMAC-SHA256",
-    iterations: VAULT_ITERATIONS,
-    salt: encodeBase64Url(passwordSalt),
-    wrappedKey: await encryptBytes(rawDataKey, passwordKey, PASSWORD_WRAP_AAD),
-  };
-  let device = null;
-  if (deviceAccess) {
-    if (deviceAccess.type !== "webauthn-prf" || !deviceAccess.credentialId || !deviceAccess.prfInput || deviceAccess.secret?.byteLength !== 32) {
-      throw new Error("The device-unlock credential is incomplete.");
+async function deriveRecoveryKey(passphrase, password) {
+  const salt = decodeBase64Url(password.salt);
+  if (password.kdf === "PBKDF2-HMAC-SHA256") return deriveVaultKey(passphrase, salt, password.iterations);
+  const input = new TextEncoder().encode(password.kdf === RECOVERY_CODE_KDF
+    ? normalizeCurrentRecoveryCode(passphrase) : passphrase.normalize("NFC"));
+  try {
+    if (password.kdf === RECOVERY_CODE_KDF) {
+      const material = await crypto.subtle.importKey("raw", input, "HKDF", false, ["deriveKey"]);
+      return await crypto.subtle.deriveKey(
+        { name: "HKDF", hash: "SHA-256", salt, info: RECOVERY_CODE_INFO },
+        material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+      );
     }
-    const hkdfSalt = crypto.getRandomValues(new Uint8Array(16));
-    const deviceKey = await deriveDeviceKey(deviceAccess.secret, hkdfSalt);
-    device = {
-      type: deviceAccess.type,
-      credentialId: deviceAccess.credentialId,
-      prfInput: deviceAccess.prfInput,
-      hkdfSalt: encodeBase64Url(hkdfSalt),
-      wrappedKey: await encryptBytes(rawDataKey, deviceKey, DEVICE_WRAP_AAD),
-    };
+    const raw = await argon2idAsync(input, salt, { m: password.memoryKiB, t: password.passes, p: password.lanes, dkLen: 32 });
+    try { return await importDataKey(raw); }
+    finally { raw.fill(0); }
+  } finally { input.fill(0); }
+}
+
+function recoveryWrapAad(password) {
+  return new TextEncoder().encode(`CircleSignalVault/recovery-wrap/v3\0${password.kdf}`);
+}
+
+async function wrapRecoveryKey(passphrase, rawDataKey, generatedRecovery) {
+  const passwordSalt = crypto.getRandomValues(new Uint8Array(16));
+  const password = {
+    ...(generatedRecovery ? { kdf: RECOVERY_CODE_KDF } : PASSWORD_KDF),
+    salt: encodeBase64Url(passwordSalt),
+  };
+  const passwordKey = await deriveRecoveryKey(passphrase, password);
+  return { ...password, wrappedKey: await encryptBytes(rawDataKey, passwordKey, recoveryWrapAad(password)) };
+}
+
+async function wrapDeviceKey(deviceAccess, rawDataKey) {
+  if (!deviceAccess) return null;
+  if (deviceAccess.type !== "webauthn-prf" || !deviceAccess.credentialId || !deviceAccess.prfInput || deviceAccess.secret?.byteLength !== 32) {
+    throw new Error("The device-unlock credential is incomplete.");
   }
-  rawDataKey.fill(0);
+  const hkdfSalt = crypto.getRandomValues(new Uint8Array(16));
+  const deviceKey = await deriveDeviceKey(deviceAccess.secret, hkdfSalt);
   return {
-    key: dataKey,
-    record: {
-      id: RECORD_ID,
-      version: 2,
-      cipher: "AES-256-GCM",
-      password,
-      ...(device ? { device } : {}),
-      ...await encryptVaultEntries(entries, dataKey, undefined, AAD_V2, auditLog),
-    },
+    type: deviceAccess.type,
+    credentialId: deviceAccess.credentialId,
+    prfInput: deviceAccess.prfInput,
+    hkdfSalt: encodeBase64Url(hkdfSalt),
+    wrappedKey: await encryptBytes(rawDataKey, deviceKey, DEVICE_WRAP_AAD),
   };
 }
 
-export async function createVault(passphrase, entries = [], deviceAccess = null, auditLog = []) {
+async function makeV3Record(passphrase, { entries, auditLog }, { deviceAccess, generatedRecovery, retained } = {}) {
+  const rawDataKey = retained?.rawDataKey ?? crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const key = await importDataKey(rawDataKey);
+    const password = await wrapRecoveryKey(passphrase, rawDataKey, generatedRecovery);
+    const device = retained?.device ?? await wrapDeviceKey(deviceAccess, rawDataKey);
+    const encrypted = await encryptVaultEntries(entries, key, undefined, AAD_V3, auditLog);
+    return { key, record: { id: RECORD_ID, version: 3, cipher: "AES-256-GCM", password, ...(device ? { device } : {}), ...encrypted } };
+  } finally { rawDataKey.fill(0); }
+}
+
+export async function createVault(passphrase, entries = [], deviceAccess = null, auditLog = [], { generatedRecovery = false } = {}) {
   requireStrongVaultPassphrase(passphrase);
-  const next = await makeV2Record(passphrase, entries, deviceAccess, auditLog);
-  await withStore("readwrite", (store) => store.put(next.record));
+  const next = await makeV3Record(passphrase, { entries, auditLog }, { deviceAccess, generatedRecovery });
+  await writeVaultRecord(next.record, undefined);
   return next.key;
 }
 
-export async function unlockVault(passphrase) {
-  const record = await getVaultRecord();
-  if (supportedV1(record)) {
-    const key = await deriveVaultKey(passphrase, decodeBase64Url(record.salt), record.iterations);
-    return { key, ...await decryptVaultPayload(record, key) };
-  }
-  if (!supportedV2(record)) throw new Error("No supported encrypted vault was found.");
+async function decryptWithRecovery(record, passphrase, retainDataKey) {
+  if (!supportedV1(record) && !supportedV2(record) && !supportedV3(record)) throw new Error("No supported encrypted vault was found.");
+  let rawDataKey;
   try {
-    const passwordKey = await deriveVaultKey(passphrase, decodeBase64Url(record.password.salt), record.password.iterations);
-    const rawDataKey = await decryptBytes(record.password.wrappedKey, passwordKey, PASSWORD_WRAP_AAD);
+    if (record.version === 1) {
+      const key = await deriveVaultKey(passphrase, decodeBase64Url(record.salt), record.iterations);
+      return { key, ...await decryptVaultPayload(record, key) };
+    }
+    const passwordKey = await deriveRecoveryKey(passphrase, record.password);
+    const aad = record.version === 2 ? PASSWORD_WRAP_AAD : recoveryWrapAad(record.password);
+    rawDataKey = await decryptBytes(record.password.wrappedKey, passwordKey, aad);
     const key = await importDataKey(rawDataKey);
-    rawDataKey.fill(0);
-    return { key, ...await decryptPayloadForRecord(record, key) };
-  } catch {
-    throw new Error("The vault recovery secret is incorrect or the vault data is damaged.");
+    const unlocked = { key, ...await decryptPayloadForRecord(record, key) };
+    if (retainDataKey) {
+      unlocked.retained = { rawDataKey, device: record.device };
+      rawDataKey = undefined;
+    }
+    return unlocked;
+  } catch (error) {
+    if (error.name !== "OperationError" && !/incorrect|damaged|full 256-bit/.test(error.message)) throw error;
+    throw new Error("The vault recovery secret is incorrect or the vault data is damaged.", { cause: error });
+  } finally { rawDataKey?.fill(0); }
+}
+
+export async function unlockVault(passphrase, { migrate = true } = {}) {
+  const record = await getVaultRecord();
+  const legacy = migrate && [1, 2].includes(record?.version);
+  const { retained, ...unlocked } = await decryptWithRecovery(record, passphrase, legacy && record.version === 2 && Boolean(record.device));
+  if (!legacy) return unlocked;
+  // Reuse the data key only when an existing PRF wrapper must remain usable.
+  // All existing passwords go through Argon2id, including legacy code-shaped passwords.
+  let next;
+  try { next = await makeV3Record(passphrase, unlocked, { retained }); }
+  catch {
+    // A browser that cannot complete Argon2id can still open a verified legacy vault.
+    return { ...unlocked, migrationDeferred: true };
   }
+  await writeVaultRecord(next.record, record);
+  return { ...unlocked, key: next.key, migrated: true };
 }
 
 export async function unlockVaultWithDevice(deviceAccess) {
   const record = await getVaultRecord();
-  if (!supportedV2(record) || !record.device) throw new Error("This vault does not have device unlock configured.");
+  if ((!supportedV2(record) && !supportedV3(record)) || !record.device) throw new Error("This vault does not have device unlock configured.");
   if (deviceAccess?.credentialId !== record.device.credentialId || deviceAccess?.secret?.byteLength !== 32) {
     throw new Error("The device-unlock credential does not match this vault.");
   }
   try {
     const deviceKey = await deriveDeviceKey(deviceAccess.secret, decodeBase64Url(record.device.hkdfSalt));
     const rawDataKey = await decryptBytes(record.device.wrappedKey, deviceKey, DEVICE_WRAP_AAD);
-    const key = await importDataKey(rawDataKey);
-    rawDataKey.fill(0);
-    return { key, ...await decryptPayloadForRecord(record, key) };
+    try {
+      const key = await importDataKey(rawDataKey);
+      return { key, ...await decryptPayloadForRecord(record, key) };
+    } finally { rawDataKey.fill(0); }
   } catch {
     throw new Error("Device unlock could not decrypt this vault. Use the recovery password or code instead.");
   }
 }
 
-export async function updateVaultCredentials(currentKey, newPassphrase, entries, deviceAccess = null, auditLog = null) {
+export async function updateVaultCredentials(currentKey, newPassphrase, entries, deviceAccess = null, auditLog = null, { generatedRecovery = false } = {}) {
   requireStrongVaultPassphrase(newPassphrase);
   const record = await getVaultRecord();
-  if (!record || (!supportedV1(record) && !supportedV2(record))) throw new Error("No supported encrypted vault was found.");
   const currentPayload = await decryptPayloadForRecord(record, currentKey);
-  const next = await makeV2Record(newPassphrase, entries, deviceAccess, auditLog ?? currentPayload.auditLog);
-  await withStore("readwrite", (store) => store.put(next.record));
+  const next = await makeV3Record(newPassphrase, { entries, auditLog: auditLog ?? currentPayload.auditLog }, { deviceAccess, generatedRecovery });
+  await writeVaultRecord(next.record, record);
   return next.key;
 }
 
 export async function changeVaultPassphrase(currentPassphrase, newPassphrase, entries, deviceAccess = null, auditLog = null) {
-  const current = await unlockVault(currentPassphrase);
+  const current = await unlockVault(currentPassphrase, { migrate: false });
   return updateVaultCredentials(current.key, newPassphrase, entries, deviceAccess, auditLog);
 }
 
@@ -327,6 +403,6 @@ export async function saveVault(key, entries, auditLog = null) {
   const record = await getVaultRecord();
   if (!record) throw new Error("The encrypted vault no longer exists.");
   const currentPayload = await decryptPayloadForRecord(record, key);
-  const encrypted = await encryptVaultEntries(entries, key, undefined, record.version === 2 ? AAD_V2 : AAD_V1, auditLog ?? currentPayload.auditLog);
-  await withStore("readwrite", (store) => store.put({ ...record, ...encrypted }));
+  const encrypted = await encryptVaultEntries(entries, key, undefined, payloadAad(record), auditLog ?? currentPayload.auditLog);
+  await writeVaultRecord({ ...record, ...encrypted }, record);
 }

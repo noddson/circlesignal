@@ -141,8 +141,8 @@ function movingFactorMessage(counter, context, method) {
   return concatBytes(prefix, movingFactor);
 }
 
-export async function hmacForCounter(secret, counter, context = "", method = "hotp") {
-  const key = await crypto.subtle.importKey("raw", decodeBase32(secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+export async function hmacForCounter(secret, counter, context = "", method = "hotp", hash = "SHA-1") {
+  const key = await crypto.subtle.importKey("raw", decodeBase32(secret), { name: "HMAC", hash }, false, ["sign"]);
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, movingFactorMessage(counter, context, method)));
 }
 
@@ -230,7 +230,7 @@ async function mutualSecretForContext(entry, context) {
 export async function generateMutualCode(entry, time = Date.now(), counterOverride, context = entry.context || "") {
   const counter = counterOverride ?? (entry.method === "totp" ? timeCounter(time, entry.period || 30) : entry.counter);
   const secret = await mutualSecretForContext(entry, context);
-  const digest = await hmacForCounter(secret, counter, context, entry.method);
+  const digest = await hmacForCounter(secret, counter, context, entry.method, entry.codeHash);
   return formatDigest(digest, entry.format, entry.length);
 }
 
@@ -365,9 +365,10 @@ export async function createChannelPair(config) {
   };
   const protection = () => ({ contextProtection: "pbkdf2-wrap", contextSalt: encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))) });
   if (config.scheme === "mutual") {
-    const rawSecret = crypto.getRandomValues(new Uint8Array(20));
-    const local = { ...common, ...protection(), id: createId(), scheme: "mutual", method: config.method, period: 30, counter: 0, format: config.format, length: config.length };
-    const peer = { ...common, ...protection(), id: createId(), scheme: "mutual", method: config.method, period: 30, counter: 0, format: config.format, length: config.length };
+    const rawSecret = crypto.getRandomValues(new Uint8Array(32));
+    const mutual = { ...common, scheme: "mutual", method: config.method, period: 30, counter: 0, format: config.format, length: config.length, codeHash: "SHA-256" };
+    const local = { ...mutual, ...protection(), id: createId() };
+    const peer = { ...mutual, ...protection(), id: createId() };
     local.secret = encodeBase32(await transformContextMaterial(local, rawSecret, context, "mutual-secret"));
     peer.secret = encodeBase32(await transformContextMaterial(peer, rawSecret, context, "mutual-secret"));
     clearProofCache(local);
@@ -393,23 +394,28 @@ export async function createChannelPair(config) {
 function serializableEntry(entry) {
   const wrapped = entry.contextProtection === "pbkdf2-wrap";
   if (entry.scheme === "mutual") {
-    return { v: wrapped ? 6 : 5, q: "mutual", n: entry.name, ...(wrapped ? { w: 1, s: entry.contextSalt } : {}), m: entry.method, k: entry.secret, p: entry.period, c: entry.counter, f: entry.format, l: entry.length, d: 1 };
+    const version = entry.codeHash === "SHA-256" ? 7 : wrapped ? 6 : 5;
+    return { v: version, q: "mutual", n: entry.name, ...(wrapped ? { w: 1, s: entry.contextSalt } : {}), m: entry.method, k: entry.secret, p: entry.period, c: entry.counter, f: entry.format, l: entry.length, d: 1 };
   }
   return { v: wrapped ? 6 : 5, q: "proof", n: entry.name, ...(wrapped ? { w: 1, s: entry.contextSalt } : {}), r: entry.role, z: entry.role === "prove" ? entry.seed : entry.anchor, e: entry.remaining, t: entry.total, l: entry.length, d: 1 };
 }
 
 function entryFromSetupData(data) {
-  if (![3, 4, 5, 6].includes(data.v) || data.d !== 1 || !["mutual", "proof"].includes(data.q)) throw new Error();
-  if (data.v === 6 && (data.w !== 1 || decodeBase64Url(data.s).length !== 16)) throw new Error();
-  const protection = data.v === 6 ? { contextProtection: "pbkdf2-wrap", contextSalt: data.s } : {};
+  if (![3, 4, 5, 6, 7].includes(data.v) || data.d !== 1 || !["mutual", "proof"].includes(data.q)) throw new Error();
+  const wrapped = data.v >= 6;
+  if (wrapped && (data.w !== 1 || decodeBase64Url(data.s).length !== 16)) throw new Error();
+  if (data.v === 7 && data.q !== "mutual") throw new Error();
+  const protection = wrapped ? { contextProtection: "pbkdf2-wrap", contextSalt: data.s } : {};
   const common = { id: createId(), name: String(data.n || "Private channel").slice(0, 48), ...protection, scheme: data.q, dictionary: 1, persisted: false };
   if (data.q === "mutual") {
     if (!["totp", "hotp"].includes(data.m) || !["numeric", "base32", "words"].includes(data.f)) throw new Error();
     const secret = decodeBase32(data.k);
     if (secret.length < 16 || secret.length > 64) throw new Error();
-    const allowed = data.f === "words" ? PROOF_WORD_LENGTHS : [4, 6, 8, 10, 12, 16];
+    if (data.v === 7 && (secret.length !== 32 || encodeBase32(secret) !== data.k)) throw new Error();
+    const allowed = data.f === "words" ? (data.v === 7 ? [4, 5, 6, 7, 8] : [4, ...PROOF_WORD_LENGTHS]) : [4, 6, 8, 10, 12, 16];
     if (!allowed.includes(data.l)) throw new Error();
-    return { ...common, method: data.m, secret: data.k, period: 30, counter: Number.isSafeInteger(data.c) && data.c >= 0 ? data.c : 0, format: data.f, length: data.l };
+    const algorithm = data.v === 7 ? { codeHash: "SHA-256" } : {};
+    return { ...common, ...algorithm, method: data.m, secret: data.k, period: 30, counter: Number.isSafeInteger(data.c) && data.c >= 0 ? data.c : 0, format: data.f, length: data.l };
   }
   if (!["prove", "verify"].includes(data.r) || !PROOF_WORD_LENGTHS.includes(data.l) || !Number.isSafeInteger(data.e) || data.e < 0 || !Number.isSafeInteger(data.t) || data.t < data.e || data.t < 1 || data.t > 5000) throw new Error();
   const material = decodeBase64Url(data.z);
@@ -417,6 +423,14 @@ function entryFromSetupData(data) {
   if (!safeEqualBytes(material, canonicalProofBytes(material, data.l))) throw new Error();
   const legacyMode = data.v === 5 ? { proofContextMode: "mask" } : data.v < 5 ? { proofContextMode: "chain" } : {};
   return { ...common, ...legacyMode, role: data.r, [data.r === "prove" ? "seed" : "anchor"]: data.z, remaining: data.e, total: data.t, length: data.l };
+}
+
+export function serializeChannelSetup(entry) {
+  return encoder.encode(JSON.stringify(serializableEntry(entry)));
+}
+
+export function deserializeChannelSetup(bytes) {
+  return entryFromSetupData(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
 }
 
 function setupPassphraseWords(passphrase) {
@@ -477,7 +491,7 @@ export async function encodeProtectedSetupCode(entry, passphrase) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveSetupKey(passphrase, salt);
-  const plaintext = encoder.encode(JSON.stringify(serializableEntry(entry)));
+  const plaintext = serializeChannelSetup(entry);
   try {
     const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
       { name: "AES-GCM", iv, additionalData: SETUP_AAD },
@@ -508,7 +522,7 @@ export async function decodeProtectedSetupCode(input, passphrase) {
       ciphertext,
     ));
     try {
-      return entryFromSetupData(JSON.parse(new TextDecoder().decode(plaintext)));
+      return deserializeChannelSetup(plaintext);
     } finally {
       plaintext.fill(0);
     }

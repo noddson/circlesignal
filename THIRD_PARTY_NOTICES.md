@@ -20,3 +20,7 @@ Source: https://github.com/cozmo/jsQR
 License: Apache-2.0
 
 The complete Apache-2.0 license is included at `vendor/jsQR-LICENSE.txt`.
+
+## Browser cryptography bundle
+
+`vendor/browser-crypto.mjs` bundles MIT-licensed portions of `@hpke/core` 1.10.1, `@hpke/common` 1.13.0, `@hpke/hybridkem-x-wing` 0.7.1, `mlkem` 2.7.2, and `@noble/hashes` 2.5.0 from the locked npm dependencies. The original license notices are in `vendor/browser-crypto-LICENSE.txt`. Rebuild the checked-in bundle with `npm ci --ignore-scripts` and `npm run build:crypto`.

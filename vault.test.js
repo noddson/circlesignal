@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import { encodeBase64Url } from "./otp.js";
 import { AUDIT_ACTIONS, appendAuditLog } from "./audit-log.js";
+import { createVaultBackupEnvelope, parseVaultBackupEnvelope } from "./google-drive.js";
+import { generateVaultRecoveryCode } from "./vault-password.js";
 import {
   createVault,
   decryptVaultEntries,
@@ -139,7 +141,8 @@ test("passphrase and WebAuthn PRF access wrap the same encrypted vault key", asy
   try {
     const key = await createVault("Old Recovery 7!Pass", entries, deviceAccess, initialAuditLog);
     const record = await getVaultRecord();
-    assert.equal(record.version, 2);
+    assert.equal(record.version, 3);
+    assert.equal(record.password.kdf, "Argon2id");
     assert.equal(JSON.stringify(record).includes("encrypted-entry"), false);
     assert.equal(JSON.stringify(record).includes("private-photo"), false);
     assert.equal(JSON.stringify(record).includes(JSON.stringify([...deviceAccess.secret])), false);
@@ -176,7 +179,7 @@ test("passphrase and WebAuthn PRF access wrap the same encrypted vault key", asy
   }
 });
 
-test("a legacy passphrase-derived vault unlocks and migrates when credentials change", async () => {
+test("a v1 vault upgrades on recovery unlock and remains usable after credentials change", async () => {
   const legacySalt = new Uint8Array(16).fill(31);
   const legacyEntries = [{ id: "legacy", secret: "still-readable" }];
   const legacyKey = await deriveVaultKey("legacy vault password", legacySalt);
@@ -192,12 +195,95 @@ test("a legacy passphrase-derived vault unlocks and migrates when credentials ch
   const previousIndexedDb = globalThis.indexedDB;
   globalThis.indexedDB = memoryIndexedDb(legacyRecord);
   try {
+    const random = crypto.getRandomValues;
+    try {
+      crypto.getRandomValues = () => { throw new Error("Simulated browser migration failure"); };
+      const legacy = await unlockVault("legacy vault password");
+      assert.equal(legacy.migrationDeferred, true);
+      assert.deepEqual(legacy.entries, legacyEntries);
+      assert.deepEqual(await getVaultRecord(), legacyRecord);
+    } finally { crypto.getRandomValues = random; }
+
     const unlocked = await unlockVault("legacy vault password");
+    assert.equal(unlocked.migrated, true);
     assert.deepEqual(unlocked.entries, legacyEntries);
+    const migrated = await getVaultRecord();
+    assert.equal(migrated.version, 3);
+    assert.equal(migrated.password.kdf, "Argon2id");
     const migratedKey = await updateVaultCredentials(unlocked.key, "New Migrated 6!Pass", legacyEntries);
-    assert.equal((await getVaultRecord()).version, 2);
+    assert.equal((await getVaultRecord()).version, 3);
     await saveVault(migratedKey, legacyEntries);
     assert.deepEqual((await unlockVault("New Migrated 6!Pass")).entries, legacyEntries);
+  } finally {
+    if (previousIndexedDb === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = previousIndexedDb;
+  }
+});
+
+test("a v2 Drive backup migrates in a fresh browser and preserves passkey unlock", async () => {
+  const encoder = new TextEncoder();
+  const recovery = "CSVR-000G-40R4-0M30-E209-185G-R38E-1W81-24GK";
+  const deviceAccess = { credentialId: "legacy-credential", prfInput: "legacy-input", secret: new Uint8Array(32).fill(21) };
+  const data = new Uint8Array(32).fill(42);
+  const dataKey = await crypto.subtle.importKey("raw", data, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const passwordKey = await deriveVaultKey(recovery, salt);
+  const prf = await crypto.subtle.importKey("raw", deviceAccess.secret, "HKDF", false, ["deriveKey"]);
+  const deviceKey = await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("CircleSignalVault/WebAuthn-PRF/v1") }, prf, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  async function wrap(key, label) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(label) }, key, data);
+    return { iv: encodeBase64Url(iv), ciphertext: encodeBase64Url(new Uint8Array(ciphertext)) };
+  }
+  const entries = [{ id: "proof", photo: "private-photo", remaining: 63 }, { id: "mutual", counter: 14 }];
+  const auditLog = appendAuditLog([], AUDIT_ACTIONS.AUTOMATIC_LOCK_DISABLED, new Date("2026-08-21T15:04:05.000Z"));
+  const legacy = {
+    id: "primary", version: 2, cipher: "AES-256-GCM",
+    password: { kdf: "PBKDF2-HMAC-SHA256", iterations: 600_000, salt: encodeBase64Url(salt), wrappedKey: await wrap(passwordKey, "CircleSignalVault/password-wrap/v1") },
+    device: { type: "webauthn-prf", credentialId: deviceAccess.credentialId, prfInput: deviceAccess.prfInput, hkdfSalt: encodeBase64Url(salt), wrappedKey: await wrap(deviceKey, "CircleSignalVault/device-wrap/v1") },
+    ...await encryptVaultEntries(entries, dataKey, undefined, encoder.encode("CircleSignalVault/v2"), auditLog),
+  };
+  const previousIndexedDb = globalThis.indexedDB;
+  globalThis.indexedDB = memoryIndexedDb();
+  try {
+    const originalBackup = createVaultBackupEnvelope(legacy);
+    await replaceVaultRecord(parseVaultBackupEnvelope(originalBackup, validateVaultBackupRecord).vault);
+    assert.deepEqual((await unlockVaultWithDevice(deviceAccess)).entries, entries);
+    await assert.rejects(unlockVault("incorrect password"), /incorrect|damaged/i);
+    assert.deepEqual(await getVaultRecord(), legacy);
+    const unlocked = await unlockVault(recovery);
+    assert.equal(unlocked.migrated, true);
+    assert.deepEqual(unlocked.auditLog, auditLog);
+    const current = await getVaultRecord();
+    assert.equal(current.version, 3);
+    assert.equal(current.password.kdf, "Argon2id");
+    assert.notEqual(current.ciphertext, legacy.ciphertext);
+    assert.deepEqual(await unlockVaultWithDevice(deviceAccess).then((value) => value.entries), entries);
+
+    const backup = createVaultBackupEnvelope(current);
+    globalThis.indexedDB = memoryIndexedDb();
+    await replaceVaultRecord(parseVaultBackupEnvelope(backup, validateVaultBackupRecord).vault);
+    assert.deepEqual((await unlockVault(recovery)).entries, entries);
+    assert.throws(() => validateVaultBackupRecord({ ...current, password: { ...current.password, memoryKiB: 2 ** 30 } }), /unsupported/);
+  } finally {
+    if (previousIndexedDb === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = previousIndexedDb;
+  }
+});
+
+test("generated recovery creates a v3 vault independently of device unlock", async () => {
+  const previousIndexedDb = globalThis.indexedDB;
+  globalThis.indexedDB = memoryIndexedDb();
+  try {
+    const recovery = generateVaultRecoveryCode();
+    await createVault(recovery, [{ id: "new" }], null, [], { generatedRecovery: true });
+    const record = await getVaultRecord();
+    assert.equal(record.password.kdf, "HKDF-SHA256");
+    assert.deepEqual(validateVaultBackupRecord(record), record);
+    assert.equal(await getVaultDevice(), null);
+    assert.deepEqual((await unlockVault(` ${recovery.toLowerCase()} `)).entries, [{ id: "new" }]);
+    await assert.rejects(unlockVault(generateVaultRecoveryCode()), /incorrect|damaged/i);
+    await assert.rejects(createVault(generateVaultRecoveryCode(), [], null, [], { generatedRecovery: true }), /vault changed/i);
+    assert.deepEqual(await getVaultRecord(), record);
   } finally {
     if (previousIndexedDb === undefined) delete globalThis.indexedDB;
     else globalThis.indexedDB = previousIndexedDb;

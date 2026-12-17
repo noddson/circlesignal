@@ -5,7 +5,7 @@ let decoderPromise;
 
 export function normalizeScannedSetupCode(value) {
   const text = String(value || "").trim();
-  if (!text.startsWith("CS2-") || text.length > 20_000) return "";
+  if (!/^CS[23]-/.test(text) || text.length > 20_000) return "";
   return text;
 }
 

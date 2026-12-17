@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { assessVaultPassword, generateVaultRecoveryCode, isGeneratedVaultRecoveryCode } from "./vault-password.js";
 
-test("recovery codes contain 160 on-device random bits in a distinct format", () => {
-  const code = generateVaultRecoveryCode(Uint8Array.from({ length: 20 }, (_, index) => index));
-  assert.equal(code, "CSVR-000G-40R4-0M30-E209-185G-R38E-1W81-24GK");
+test("new recovery codes encode 256 random bits and legacy recovery codes still validate", () => {
+  const code = generateVaultRecoveryCode(new Uint8Array(32).fill(255));
+  assert.equal(code, `CSVR-${"ZZZZ-".repeat(12)}ZZZG`);
   assert.equal(isGeneratedVaultRecoveryCode(code), true);
+  assert.equal(isGeneratedVaultRecoveryCode("CSVR-000G-40R4-0M30-E209-185G-R38E-1W81-24GK"), true);
+  assert.equal(isGeneratedVaultRecoveryCode(`${code.slice(0, -1)}A`), false);
   assert.equal(assessVaultPassword(code).label, "Excellent");
 });
 

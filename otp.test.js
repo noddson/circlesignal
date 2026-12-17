@@ -71,6 +71,13 @@ test("empty-context HOTP matches all RFC 4226 vectors", async () => {
   }
 });
 
+test("a legacy CS2 mutual setup still imports with HMAC-SHA-1", async () => {
+  const entry = { scheme: "mutual", method: "hotp", secret: SECRET, counter: 0, format: "numeric", length: 6 };
+  const imported = await roundTripSetup(entry);
+  assert.equal(imported.codeHash, undefined);
+  assert.equal(await generateMutualCode(imported, 0), "755224");
+});
+
 test("custom formats are deterministic at their configured strength", async () => {
   const digest = await hmacForCounter(SECRET, 3);
   assert.match(formatDigest(digest, "base32", 16), /^[0-9A-HJKMNP-TV-Z]{16}$/);

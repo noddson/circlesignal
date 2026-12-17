@@ -4,8 +4,6 @@ import {
   consumeProof,
   createChannelPair,
   decodeProtectedSetupCode,
-  encodeProtectedSetupCode,
-  generateSetupPassphrase,
   generateMutualCode,
   generateProofPhrase,
   isProtectedSetupCode,
@@ -15,6 +13,7 @@ import {
   validateProtectedSetupCode,
   verifyProofPhrase,
 } from "./otp.js";
+import { createPairingRequest, decryptPostQuantumSetup, encryptPostQuantumSetup, pairingRequestFingerprint, postQuantumSetupFingerprint, validatePostQuantumSetupCode } from "./post-quantum-setup.js";
 import { drawQrCode } from "./qr.js";
 import { cameraErrorMessage, normalizeScannedSetupCode, QrCameraScanner } from "./qr-scanner.js";
 import { createDeviceUnlock, deviceUnlockSupported, getDeviceUnlock } from "./passkey.js";
@@ -40,7 +39,9 @@ const el = {
   name: $("#channel-name"), context: $("#channel-context"), format: $("#code-format"), length: $("#code-length"),
   formatHelp: $("#format-help"), strengthRating: $("#strength-rating"), mutualSettings: $("#mutual-settings"), proofSettings: $("#proof-settings"),
   proofTotal: $("#proof-total"), proofWords: $("#proof-words"), proofStrengthDetails: $("#proof-strength-details"), showImport: $("#show-import"), importCode: $("#import-code"), importSetupPassphrase: $("#import-setup-passphrase"), setupCode: $("#setup-code"),
-  shareInstruction: $("#share-instruction"), setupPassphrase: $("#setup-passphrase"), setupFingerprint: $("#setup-fingerprint"), setupQrPanel: $("#setup-qr-panel"), setupQr: $("#setup-qr"), showSetupQr: $("#show-setup-qr"),
+  shareInstruction: $("#share-instruction"), setupFingerprint: $("#setup-fingerprint"), setupQrPanel: $("#setup-qr-panel"), setupQr: $("#setup-qr"), showSetupQr: $("#show-setup-qr"),
+  pairingRequest: $("#pairing-request"), verifyPairingRequest: $("#verify-pairing-request"), pairingRequestFingerprint: $("#pairing-request-fingerprint"), pairingRequestConfirmed: $("#pairing-request-confirmed"),
+  createPairingRequest: $("#create-pairing-request"), pairingRequestOutput: $("#pairing-request-output"), recipientPairingFingerprint: $("#recipient-pairing-fingerprint"), importSetupPassphraseField: $("#import-setup-passphrase-field"),
   startScanner: $("#start-scanner"), stopScanner: $("#stop-scanner"), scannerView: $("#scanner-view"), scannerVideo: $("#scanner-video"), scannerCanvas: $("#scanner-canvas"), scannerStatus: $("#scanner-status"),
   saveChannel: $("#save-channel"), saveImport: $("#save-import"), saveHelp: $("#save-help"), error: $("#setup-error"),
   empty: $("#empty-state"), workspace: $("#code-workspace"), select: $("#channel-select"), schemeBadge: $("#scheme-badge"), methodBadge: $("#method-badge"), useContext: $("#use-context"), contextStatus: $("#context-status"),
@@ -82,9 +83,12 @@ const el = {
 let entries = [];
 let activeId = null;
 let pendingLocal = null;
-let pendingPeer = null;
+let joiningRequest = null;
+let checkedPairingRequest = "";
+let setupRevision = 0;
 let activeContext = "";
 let vaultKey = null;
+let pendingVaultSave = Promise.resolve();
 let vaultPresent = false;
 let vaultAvailable = true;
 let vaultDevice = null;
@@ -103,6 +107,7 @@ let driveStatusMessage = "";
 let driveBackupCount = null;
 let pendingDriveRestore = null;
 let recoveryCode = null;
+let finishRecoveryConfirmation = null;
 let lockTimeoutMinutes = readLockTimeout();
 let inactivityTimer = null;
 let lastActivityAt = 0;
@@ -179,13 +184,14 @@ function scannerInstance() {
         return false;
       }
       try {
-        if (!validateProtectedSetupCode(setupCode)) throw new Error();
+        if (!validateProtectedSetupCode(setupCode) && !validatePostQuantumSetupCode(setupCode)) throw new Error();
       }
       catch {
         el.scannerStatus.textContent = "That CircleSignal QR code is damaged or unsupported.";
         return false;
       }
       el.importCode.value = setupCode;
+      updateLegacySetupInput();
       stopCameraScanner("Setup code scanned");
       showToast("Setup code scanned—review and import it");
       $("#import-channel").focus();
@@ -202,8 +208,7 @@ function escapeHtml(value) {
 }
 
 function switchTab(name) {
-  if (name !== "setup") stopCameraScanner();
-  if (name !== "setup" && !el.shareView.hidden) resetSetupViews();
+  if (name !== "setup") resetSetupViews();
   if (name !== "use" || $('[data-panel="use"]').hidden) clearActiveContext();
   $$('[data-panel]').forEach((panel) => { panel.hidden = panel.dataset.panel !== name; });
   $$('[data-tab]').forEach((tab) => tab.classList.toggle("is-active", tab.dataset.tab === name));
@@ -211,16 +216,40 @@ function switchTab(name) {
 }
 
 function resetSetupViews() {
+  setupRevision += 1;
   stopCameraScanner();
   hideSetupQr();
   el.setupCode.textContent = "";
-  el.setupPassphrase.textContent = "";
   el.setupFingerprint.textContent = "";
   el.importCode.value = "";
-  el.importSetupPassphrase.value = "";
-  pendingLocal = null; pendingPeer = null;
+  updateLegacySetupInput();
+  el.pairingRequest.value = "";
+  clearPairingRequestConfirmation();
+  clearJoiningRequest();
+  pendingLocal = null;
   el.setupStart.hidden = false; el.importView.hidden = true; el.shareView.hidden = true;
   clearError();
+}
+
+function updateLegacySetupInput() {
+  const legacy = isProtectedSetupCode(el.importCode.value);
+  el.importSetupPassphraseField.hidden = !legacy;
+  if (!legacy) el.importSetupPassphrase.value = "";
+}
+
+function clearJoiningRequest() {
+  joiningRequest = null;
+  el.createPairingRequest.textContent = "Create pairing request";
+  el.pairingRequestOutput.hidden = true;
+  el.recipientPairingFingerprint.textContent = "";
+}
+
+function clearPairingRequestConfirmation() {
+  checkedPairingRequest = "";
+  el.verifyPairingRequest.hidden = true;
+  el.pairingRequestFingerprint.textContent = "";
+  el.pairingRequestConfirmed.checked = false;
+  $("#create-channel").disabled = true;
 }
 
 function resetFingerprintConfirmation() {
@@ -322,15 +351,21 @@ function updateVaultUI() {
 }
 
 async function savePersisted() {
-  if (!vaultKey) return;
-  try {
-    await saveVault(vaultKey, entries.filter((entry) => entry.persisted).map(withoutContext), auditLog);
-    if (pendingAuditNeedsClear) {
-      clearPendingAuditLog();
-      pendingAuditNeedsClear = false;
-    }
-    updateVaultUI();
-  } catch (error) { showToast(error.message); }
+  const key = vaultKey;
+  if (!key) return;
+  pendingVaultSave = pendingVaultSave.then(async () => {
+    if (key !== vaultKey) return;
+    try {
+      await saveVault(key, entries.filter((entry) => entry.persisted).map(withoutContext), auditLog);
+      if (key !== vaultKey) return;
+      if (pendingAuditNeedsClear) {
+        clearPendingAuditLog();
+        pendingAuditNeedsClear = false;
+      }
+      updateVaultUI();
+    } catch (error) { if (key === vaultKey) showToast(error.message); }
+  });
+  await pendingVaultSave;
 }
 
 async function recordAuditAction(action, date = new Date()) {
@@ -356,24 +391,15 @@ function addEntry(entry) {
   savePersisted();
 }
 
-async function presentForSharing(local, peer) {
-  const operationEpoch = securityEpoch;
-  const passphrase = generateSetupPassphrase();
-  const setupCode = await encodeProtectedSetupCode(peer, passphrase);
-  const fingerprint = await setupFingerprint(setupCode);
-  if (operationEpoch !== securityEpoch) return;
+function presentForSharing(local, setupCode, fingerprint) {
   stopCameraScanner();
   hideSetupQr();
-  pendingLocal = local; pendingPeer = peer;
+  pendingLocal = local;
   el.context.value = "";
   el.setupStart.hidden = true; el.importView.hidden = true; el.shareView.hidden = false;
   el.setupCode.textContent = setupCode;
-  el.setupPassphrase.textContent = passphrase;
   el.setupFingerprint.textContent = fingerprint;
-  const contextReminder = " The optional per-use context is separate and is never included in the setup package.";
-  if (local.scheme === "mutual") el.shareInstruction.textContent = `Send the encrypted setup code and eight-word passphrase through separate methods, then compare the short setup fingerprint.${contextReminder}`;
-  else if (local.role === "prove") el.shareInstruction.textContent = `The encrypted setup contains the verifier anchor, not the seed. Send its code and passphrase separately, then compare fingerprints.${contextReminder}`;
-  else el.shareInstruction.textContent = `The encrypted setup makes their device the prover. Send its code and passphrase separately, compare fingerprints, and do not retain extra copies.${contextReminder}`;
+  el.shareInstruction.textContent = "Send the encrypted setup code to the person who created the pairing request. Share any optional context separately.";
   clearError();
 }
 
@@ -591,7 +617,7 @@ function renderVaultPasswordStrength() {
 
 function setVaultRecoveryInputMode() {
   const creating = el.vaultDialog.dataset.mode === "create";
-  const generated = creating && el.vaultDeviceUnlock.checked;
+  const generated = creating && !$("#vault-custom-password").checked;
   el.vaultPasswordField.hidden = generated;
   el.vaultConfirmField.hidden = generated || !creating;
   el.vaultPasswordStrength.hidden = !creating || generated || !el.vaultPassphrase.value;
@@ -606,7 +632,7 @@ function setVaultRecoveryInputMode() {
 }
 
 function setChangeRecoveryInputMode() {
-  const generated = el.changeDeviceUnlock.checked;
+  const generated = !$("#change-custom-password").checked;
   el.newVaultPasswordField.hidden = generated;
   el.confirmNewVaultPasswordField.hidden = generated;
   el.changePasswordStrength.hidden = generated || !el.newVaultPassword.value;
@@ -620,11 +646,13 @@ function setChangeRecoveryInputMode() {
   }
 }
 
-function clearRecoveryCode() {
+function clearRecoveryCode(confirmed = false) {
   recoveryCode = null;
   el.recoveryCodeValue.textContent = "";
   el.recoveryCodeSaved.checked = false;
   el.recoveryCodeClose.disabled = true;
+  finishRecoveryConfirmation?.(confirmed);
+  finishRecoveryConfirmation = null;
 }
 
 function showRecoveryCode(value) {
@@ -632,8 +660,10 @@ function showRecoveryCode(value) {
   el.recoveryCodeValue.textContent = value;
   el.recoveryCodeSaved.checked = false;
   el.recoveryCodeClose.disabled = true;
+  el.recoveryCodeDialog.returnValue = "";
   el.recoveryCodeDialog.showModal();
   el.downloadRecoveryCode.focus();
+  return new Promise((resolve) => { finishRecoveryConfirmation = resolve; });
 }
 
 function updateLockTimeoutCopy() {
@@ -686,7 +716,7 @@ function secureLock(message = "Encrypted vault securely locked") {
   [el.name, el.context, el.importCode, el.importSetupPassphrase, el.useContext, el.verifyInput, el.simpleVerifyInput, el.simplePhotoInput, el.purgeVaultConfirmation].forEach((input) => {
     if (input) input.value = "";
   });
-  [el.setupCode, el.setupPassphrase, el.setupFingerprint, el.importSetupFingerprint, el.generated, el.simpleGenerated, el.simpleName, el.simplePhotoInitials, el.simplePrompt, el.result, el.simpleVerifyResult].forEach((node) => {
+  [el.setupCode, el.setupFingerprint, el.importSetupFingerprint, el.generated, el.simpleGenerated, el.simpleName, el.simplePhotoInitials, el.simplePrompt, el.result, el.simpleVerifyResult].forEach((node) => {
     if (node) node.textContent = "";
   });
   [el.simplePhoto].forEach((image) => { image?.removeAttribute("src"); });
@@ -700,7 +730,6 @@ function secureLock(message = "Encrypted vault securely locked") {
   driveBackupCount = null;
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
   pendingLocal = null;
-  pendingPeer = null;
   pendingCreateConfig = null;
   pendingImportEntry = null;
   pendingDriveRestore = null;
@@ -723,10 +752,10 @@ function openVaultDialog() {
   el.vaultDialog.dataset.mode = creating ? "create" : "unlock";
   el.vaultDialogTitle.textContent = creating ? "Create encrypted vault" : "Unlock encrypted vault";
   el.vaultDialogCopy.textContent = creating
-    ? "Use a passkey with a device-generated recovery code, or choose your own long recovery password."
+    ? "Save a generated recovery code or choose your own long recovery password. Device unlock is optional."
     : vaultDevice
       ? "Unlock with this device, or use the recovery password or code."
-      : "Your recovery password unlocks the encrypted entries saved in this browser context.";
+      : "Your recovery password or code unlocks the encrypted entries saved in this browser context.";
   el.vaultPasswordHelp.textContent = creating
     ? "For a new vault, use at least 8 characters. Weak and common values are allowed with a warning; a long, unique password is strongly recommended."
     : "Enter the recovery password or generated recovery code for this vault.";
@@ -736,6 +765,8 @@ function openVaultDialog() {
   el.vaultPassphrase.maxLength = creating ? 128 : 4096;
   el.vaultPassphrase.autocomplete = creating ? "new-password" : "current-password";
   el.vaultDeviceOption.hidden = !creating || !deviceUnlockCapable;
+  $("#vault-custom-password-option").hidden = !creating;
+  $("#vault-custom-password").checked = false;
   el.vaultDeviceUnlock.checked = false;
   el.vaultDeviceSubmit.hidden = creating || !vaultDevice || !deviceUnlockCapable;
   el.vaultUnlockDivider.hidden = el.vaultDeviceSubmit.hidden;
@@ -745,7 +776,7 @@ function openVaultDialog() {
   setVaultRecoveryInputMode();
   el.vaultError.hidden = true;
   el.vaultDialog.showModal();
-  (el.vaultDeviceSubmit.hidden ? el.vaultPassphrase : el.vaultDeviceSubmit).focus();
+  (creating ? el.vaultSubmit : el.vaultDeviceSubmit.hidden ? el.vaultPassphrase : el.vaultDeviceSubmit).focus();
 }
 
 function openVaultOptionsDialog() {
@@ -826,11 +857,12 @@ function clearChangePasswordForm() {
   const canOfferDevice = deviceUnlockCapable;
   el.changeDeviceOption.hidden = !canOfferDevice && !vaultDevice;
   el.changeDeviceUnlock.checked = Boolean(vaultDevice);
+  $("#change-custom-password").checked = false;
   el.changeDeviceCopy.textContent = vaultDevice
     ? canOfferDevice
       ? "Keep device unlock enabled. You will confirm with the device while the vault keys are refreshed."
       : "Device unlock is configured but unavailable in this browser. Turn it off to continue with password-only access."
-    : "Use a passkey with Face ID, fingerprint, or your device passcode. CircleSignal will generate the separate recovery code.";
+    : "Use a passkey with Face ID, fingerprint, or your device passcode.";
   renderPasswordStrength(el.newVaultPassword, el.changePasswordStrength);
   setChangeRecoveryInputMode();
 }
@@ -853,7 +885,6 @@ function restoreUnlockedVault(unlocked) {
   entries = [...restored, ...ephemeral];
   activeId = entries[0]?.id || null;
   beginUnlockedSession();
-  return restored;
 }
 
 function resetPurgeDialog() {
@@ -1109,7 +1140,7 @@ $("#change-password-cancel").addEventListener("click", () => { clearChangePasswo
   el.changePasswordError.hidden = true;
 }));
 el.newVaultPassword.addEventListener("input", () => renderPasswordStrength(el.newVaultPassword, el.changePasswordStrength));
-el.changeDeviceUnlock.addEventListener("change", setChangeRecoveryInputMode);
+$("#change-custom-password").addEventListener("change", setChangeRecoveryInputMode);
 el.changePasswordForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const operationEpoch = securityEpoch;
@@ -1119,7 +1150,7 @@ el.changePasswordForm.addEventListener("submit", async (event) => {
     return;
   }
   const currentPassphrase = el.currentVaultPassword.value;
-  const generatedRecovery = el.changeDeviceUnlock.checked;
+  const generatedRecovery = !$("#change-custom-password").checked;
   const newPassphrase = generatedRecovery ? generateVaultRecoveryCode() : el.newVaultPassword.value;
   const recoveryAuditAction = generatedRecovery ? null : warnedRecoveryAuditAction(newPassphrase);
   const passphraseProblem = generatedRecovery ? "" : vaultPassphraseProblem(newPassphrase);
@@ -1142,7 +1173,7 @@ el.changePasswordForm.addEventListener("submit", async (event) => {
   el.changePasswordSubmit.disabled = true;
   el.changePasswordSubmit.textContent = "Re-encrypting…";
   try {
-    const current = await unlockVault(currentPassphrase);
+    const current = await unlockVault(currentPassphrase, { migrate: false });
     if (operationWasLocked(operationEpoch)) return;
     let deviceAccess = null;
     if (el.changeDeviceUnlock.checked) {
@@ -1151,13 +1182,16 @@ el.changePasswordForm.addEventListener("submit", async (event) => {
       deviceAccess = vaultDevice ? await getDeviceUnlock(vaultDevice) : await createDeviceUnlock();
       if (operationWasLocked(operationEpoch)) return;
     }
+    if (generatedRecovery && !await showRecoveryCode(newPassphrase)) return;
+    await pendingVaultSave;
+    if (operationWasLocked(operationEpoch)) return;
     const persisted = entries.filter((entry) => entry.persisted).map(withoutContext);
     el.changePasswordSubmit.textContent = "Re-encrypting…";
     let nextAuditLog = appendAuditLog(auditLog, AUDIT_ACTIONS.VAULT_RECOVERY_CHANGED);
     if (!vaultDevice && deviceAccess) nextAuditLog = appendAuditLog(nextAuditLog, AUDIT_ACTIONS.DEVICE_UNLOCK_ENABLED);
     if (vaultDevice && !deviceAccess) nextAuditLog = appendAuditLog(nextAuditLog, AUDIT_ACTIONS.DEVICE_UNLOCK_REMOVED);
     if (recoveryAuditAction) nextAuditLog = appendAuditLog(nextAuditLog, recoveryAuditAction);
-    const updatedKey = await updateVaultCredentials(current.key, newPassphrase, persisted, deviceAccess, nextAuditLog);
+    const updatedKey = await updateVaultCredentials(current.key, newPassphrase, persisted, deviceAccess, nextAuditLog, { generatedRecovery });
     if (operationWasLocked(operationEpoch)) return;
     vaultKey = updatedKey;
     auditLog = nextAuditLog;
@@ -1166,8 +1200,7 @@ el.changePasswordForm.addEventListener("submit", async (event) => {
     el.changePasswordDialog.close();
     updateVaultUI();
     beginUnlockedSession();
-    showToast(vaultDevice ? "Vault recovery and device unlock updated" : "Vault recovery password changed");
-    if (generatedRecovery) requestAnimationFrame(() => showRecoveryCode(newPassphrase));
+    showToast(vaultDevice ? "Vault recovery and device unlock updated" : "Vault recovery updated");
   } catch (error) {
     el.changePasswordError.textContent = error.message;
     el.changePasswordError.hidden = false;
@@ -1254,29 +1287,55 @@ el.purgeVaultForm.addEventListener("submit", async (event) => {
 });
 
 async function createConfiguredChannel(config) {
-  const operationEpoch = securityEpoch;
+  const revision = setupRevision;
   const button = $("#create-channel");
   button.disabled = true; button.textContent = "Preparing secure channel…";
   try {
     const pair = await createChannelPair(config);
-    if (operationWasLocked(operationEpoch)) return;
+    if (revision !== setupRevision) return;
+    const setupCode = await encryptPostQuantumSetup(pair.peer, config.pairingRequest);
+    const fingerprint = await postQuantumSetupFingerprint(config.pairingRequest, setupCode);
+    if (revision !== setupRevision) return;
     pair.local.persisted = el.saveChannel.checked && Boolean(vaultKey);
-    await presentForSharing(pair.local, pair.peer);
-    if (operationWasLocked(operationEpoch)) return;
+    presentForSharing(pair.local, setupCode, fingerprint);
+    el.pairingRequest.value = "";
+    clearPairingRequestConfirmation();
     const format = config.scheme === "proof" ? "words" : config.format;
     if (entropyBits(format, config.length) < 55) await recordAuditAction(AUDIT_ACTIONS.LOW_STRENGTH_CODE_CREATED);
-  } catch (error) { showError(error.message); }
-  finally { button.disabled = false; button.innerHTML = 'Create private channel <span aria-hidden="true">→</span>'; }
+  } catch (error) { if (revision === setupRevision) showError(error.message); }
+  finally {
+    button.disabled = !el.pairingRequestConfirmed.checked;
+    button.innerHTML = 'Create private channel <span aria-hidden="true">→</span>';
+  }
 }
 
+el.pairingRequest.addEventListener("input", async () => {
+  const revision = ++setupRevision;
+  clearPairingRequestConfirmation();
+  const request = el.pairingRequest.value.trim();
+  if (!request) return;
+  clearError();
+  try {
+    const fingerprint = await pairingRequestFingerprint(request);
+    if (revision !== setupRevision) return;
+    checkedPairingRequest = request;
+    el.pairingRequestFingerprint.textContent = fingerprint;
+    el.verifyPairingRequest.hidden = false;
+  } catch (error) { if (revision === setupRevision) showError(error.message); }
+});
+el.pairingRequestConfirmed.addEventListener("change", () => {
+  $("#create-channel").disabled = !el.pairingRequestConfirmed.checked;
+});
 $("#create-channel").addEventListener("click", async () => {
   clearError();
+  if (!el.pairingRequestConfirmed.checked || !checkedPairingRequest || checkedPairingRequest !== el.pairingRequest.value.trim()) return;
   const scheme = selected("scheme");
   const config = {
     name: el.name.value.trim() || "Private channel", context: el.context.value,
     scheme, method: selected("method"), format: el.format.value,
     role: selected("proof-role"), total: Number(el.proofTotal.value),
     length: scheme === "proof" ? Number(el.proofWords.value) : Number(el.length.value),
+    pairingRequest: checkedPairingRequest,
   };
   if (!config.context.trim()) return createConfiguredChannel(config);
   clearContextConfirm();
@@ -1316,31 +1375,52 @@ el.contextConfirmForm.addEventListener("submit", async (event) => {
   finally { el.contextConfirmSubmit.disabled = false; }
 });
 
-el.showImport.addEventListener("click", () => { stopCameraScanner(); el.setupStart.hidden = true; el.importView.hidden = false; clearError(); el.importCode.focus(); });
+el.showImport.addEventListener("click", () => { resetSetupViews(); el.setupStart.hidden = true; el.importView.hidden = false; el.createPairingRequest.focus(); });
+el.createPairingRequest.addEventListener("click", async () => {
+  const revision = ++setupRevision;
+  el.createPairingRequest.disabled = true;
+  clearError();
+  try {
+    const pairing = await createPairingRequest();
+    if (revision !== setupRevision) return;
+    joiningRequest = pairing;
+    el.recipientPairingFingerprint.textContent = pairing.fingerprint;
+    el.pairingRequestOutput.hidden = false;
+    el.createPairingRequest.textContent = "Replace pairing request";
+  } catch (error) { if (revision === setupRevision) showError(error.message); }
+  finally { el.createPairingRequest.disabled = false; }
+});
+$("#copy-pairing-request").addEventListener("click", () => {
+  if (joiningRequest) copyText(joiningRequest.request, "Pairing request copied");
+});
+el.importCode.addEventListener("input", updateLegacySetupInput);
 $("#cancel-import").addEventListener("click", resetSetupViews);
 $("#cancel-share").addEventListener("click", resetSetupViews);
 $("#import-channel").addEventListener("click", async () => {
-  const operationEpoch = securityEpoch;
+  const revision = setupRevision;
   const button = $("#import-channel");
   button.disabled = true;
   button.textContent = "Checking setup…";
   clearError();
   try {
     const setupCode = el.importCode.value.trim();
-    if (!isProtectedSetupCode(setupCode)) throw new Error("Enter an authenticated CircleSignal setup code beginning with CS2-.");
-    const entry = await decodeProtectedSetupCode(setupCode, el.importSetupPassphrase.value);
-    if (operationWasLocked(operationEpoch)) return;
+    const legacy = isProtectedSetupCode(setupCode);
+    const entry = legacy
+      ? await decodeProtectedSetupCode(setupCode, el.importSetupPassphrase.value)
+      : await decryptPostQuantumSetup(setupCode, joiningRequest);
+    if (revision !== setupRevision || setupCode !== el.importCode.value.trim()) return;
+    const fingerprint = legacy ? await setupFingerprint(setupCode) : await postQuantumSetupFingerprint(joiningRequest.request, setupCode);
+    if (revision !== setupRevision || setupCode !== el.importCode.value.trim()) return;
     entry.persisted = el.saveImport.checked && Boolean(vaultKey);
     pendingImportEntry = entry;
-    el.importSetupFingerprint.textContent = await setupFingerprint(setupCode);
-    if (operationWasLocked(operationEpoch)) return;
+    el.importSetupFingerprint.textContent = fingerprint;
     el.importSetupPassphrase.value = "";
     stopCameraScanner();
     el.setupFingerprintConfirmed.checked = false;
     el.setupFingerprintSubmit.disabled = true;
     el.setupFingerprintDialog.showModal();
     el.setupFingerprintConfirmed.focus();
-  } catch (error) { showError(error.message); }
+  } catch (error) { if (revision === setupRevision) showError(error.message); }
   finally {
     button.disabled = false;
     button.textContent = "Import channel";
@@ -1355,12 +1435,14 @@ $("#setup-fingerprint-cancel").addEventListener("click", () => {
   el.importCode.value = "";
   el.importSetupPassphrase.value = "";
   el.setupFingerprintDialog.close();
+  updateLegacySetupInput();
   el.importCode.focus();
 });
 el.setupFingerprintDialog.addEventListener("cancel", () => {
   resetFingerprintConfirmation();
   el.importCode.value = "";
   el.importSetupPassphrase.value = "";
+  updateLegacySetupInput();
 });
 el.setupFingerprintForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1378,7 +1460,7 @@ el.setupFingerprintForm.addEventListener("submit", (event) => {
 $("#copy-setup").addEventListener("click", () => copyText(el.setupCode.textContent, "Setup code copied"));
 el.showSetupQr.addEventListener("click", () => {
   try {
-    drawQrCode(el.setupCode.textContent, el.setupQr);
+    drawQrCode(el.setupCode.textContent, el.setupQr, 720);
     el.setupQrPanel.hidden = false;
     el.showSetupQr.textContent = "Refresh QR";
   } catch (error) { showError(error.message); }
@@ -1396,8 +1478,9 @@ el.startScanner.addEventListener("click", async () => {
 });
 el.stopScanner.addEventListener("click", () => stopCameraScanner());
 $("#finish-setup").addEventListener("click", () => {
-  addEntry(pendingLocal); pendingLocal = null; pendingPeer = null;
-  hideSetupQr(); el.setupCode.textContent = ""; el.setupPassphrase.textContent = ""; el.setupFingerprint.textContent = ""; switchTab("use");
+  if (!pendingLocal) return;
+  addEntry(pendingLocal);
+  switchTab("use");
 });
 el.useContext.addEventListener("input", () => {
   const entry = active();
@@ -1482,14 +1565,14 @@ el.vaultDialog.addEventListener("cancel", () => { openVaultOptionsAfterUnlock = 
 el.vaultDialog.addEventListener("close", clearVaultCredentialInputs);
 el.changePasswordDialog.addEventListener("close", clearVaultCredentialInputs);
 el.vaultPassphrase.addEventListener("input", renderVaultPasswordStrength);
-el.vaultDeviceUnlock.addEventListener("change", setVaultRecoveryInputMode);
+$("#vault-custom-password").addEventListener("change", setVaultRecoveryInputMode);
 el.recoveryCodeSaved.addEventListener("change", () => { el.recoveryCodeClose.disabled = !el.recoveryCodeSaved.checked; });
-el.recoveryCodeDialog.addEventListener("cancel", (event) => event.preventDefault());
-el.recoveryCodeDialog.addEventListener("close", clearRecoveryCode);
+el.recoveryCodeDialog.addEventListener("close", () => clearRecoveryCode(el.recoveryCodeDialog.returnValue === "saved"));
+$("#recovery-code-cancel").addEventListener("click", () => el.recoveryCodeDialog.close("cancel"));
 el.recoveryCodeForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!el.recoveryCodeSaved.checked) return;
-  el.recoveryCodeDialog.close();
+  el.recoveryCodeDialog.close("saved");
 });
 el.downloadRecoveryCode.addEventListener("click", async () => {
   if (!recoveryCode) return;
@@ -1515,12 +1598,8 @@ el.vaultDeviceSubmit.addEventListener("click", async () => {
     if (operationWasLocked(operationEpoch)) return;
     const unlocked = await unlockVaultWithDevice(deviceAccess);
     if (operationWasLocked(operationEpoch)) return;
-    const restored = restoreUnlockedVault(unlocked);
-    await saveVault(vaultKey, restored.map(withoutContext), auditLog);
-    if (pendingAuditNeedsClear) {
-      clearPendingAuditLog();
-      pendingAuditNeedsClear = false;
-    }
+    restoreUnlockedVault(unlocked);
+    if (pendingAuditNeedsClear) await savePersisted();
     if (operationWasLocked(operationEpoch)) return;
     el.vaultDialog.close();
     updateVaultUI();
@@ -1538,7 +1617,9 @@ el.vaultForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const operationEpoch = securityEpoch;
   const creating = el.vaultDialog.dataset.mode === "create";
-  const generatedRecovery = creating && el.vaultDeviceUnlock.checked;
+  let migrated = false;
+  let migrationDeferred = false;
+  const generatedRecovery = creating && !$("#vault-custom-password").checked;
   const passphrase = generatedRecovery ? generateVaultRecoveryCode() : el.vaultPassphrase.value;
   const recoveryAuditAction = creating && !generatedRecovery ? warnedRecoveryAuditAction(passphrase) : null;
   if (creating && !generatedRecovery) {
@@ -1555,12 +1636,14 @@ el.vaultForm.addEventListener("submit", async (event) => {
         deviceAccess = await createDeviceUnlock();
         if (operationWasLocked(operationEpoch)) return;
       }
+      if (generatedRecovery && !await showRecoveryCode(passphrase)) return;
+      if (operationWasLocked(operationEpoch)) return;
       el.vaultSubmit.textContent = "Creating…";
       const pendingAudit = readPendingAuditLog();
       let initialAuditLog = mergeAuditLogs(pendingAudit);
       if (deviceAccess) initialAuditLog = appendAuditLog(initialAuditLog, AUDIT_ACTIONS.DEVICE_UNLOCK_ENABLED);
       if (recoveryAuditAction) initialAuditLog = appendAuditLog(initialAuditLog, recoveryAuditAction);
-      const createdKey = await createVault(passphrase, [], deviceAccess, initialAuditLog);
+      const createdKey = await createVault(passphrase, [], deviceAccess, initialAuditLog, { generatedRecovery });
       if (operationWasLocked(operationEpoch)) {
         vaultPresent = true;
         vaultDevice = await getVaultDevice();
@@ -1577,20 +1660,20 @@ el.vaultForm.addEventListener("submit", async (event) => {
       try {
         unlocked = await unlockVault(passphrase);
       } catch (error) {
-        if (noteVaultUnlockFailure()) await recordAuditAction(AUDIT_ACTIONS.REPEATED_VAULT_UNLOCK_FAILURES);
+        if (/incorrect|damaged/.test(error.message) && noteVaultUnlockFailure()) await recordAuditAction(AUDIT_ACTIONS.REPEATED_VAULT_UNLOCK_FAILURES);
         throw error;
       }
       if (operationWasLocked(operationEpoch)) return;
-      const restored = restoreUnlockedVault(unlocked);
-      await saveVault(vaultKey, restored.map(withoutContext), auditLog);
-      if (pendingAuditNeedsClear) {
-        clearPendingAuditLog();
-        pendingAuditNeedsClear = false;
-      }
+      migrated = unlocked.migrated;
+      migrationDeferred = unlocked.migrationDeferred;
+      restoreUnlockedVault(unlocked);
+      if (pendingAuditNeedsClear) await savePersisted();
       if (operationWasLocked(operationEpoch)) return;
     }
-    el.vaultDialog.close(); updateVaultUI(); renderWorkspace(); beginUnlockedSession(); showToast(creating ? "Encrypted vault created" : "Encrypted vault unlocked");
-    if (creating && generatedRecovery) requestAnimationFrame(() => showRecoveryCode(passphrase));
+    el.vaultDialog.close(); updateVaultUI(); renderWorkspace(); beginUnlockedSession();
+    if (migrated) showToast("Vault recovery upgraded. Create a fresh Drive backup if you use backups.");
+    else if (migrationDeferred) showToast("Vault unlocked. Use vault options to switch to a generated recovery code.");
+    else showToast(creating ? "Encrypted vault created" : "Encrypted vault unlocked");
     if (!creating && openVaultOptionsAfterUnlock) {
       openVaultOptionsAfterUnlock = false;
       requestAnimationFrame(openChangePasswordDialog);

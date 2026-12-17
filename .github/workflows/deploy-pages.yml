@@ -27,6 +27,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Reject high-severity dependency advisories
         run: npm audit --audit-level=high
+      - name: Verify the vendored browser cryptography bundle
+        run: npm run build:crypto && git diff --exit-code -- vendor/browser-crypto.mjs
       - name: Run application and deployment-policy validation
         run: npm run check
 

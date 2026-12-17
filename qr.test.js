@@ -22,7 +22,8 @@ test("the scanner accepts only bounded CircleSignal setup payloads", () => {
   assert.equal(normalizeScannedSetupCode("  CS2-encrypted123  "), "CS2-encrypted123");
   assert.equal(normalizeScannedSetupCode("https://example.com"), "");
   assert.equal(normalizeScannedSetupCode(`CS2-${"a".repeat(20_000)}`), "");
-  assert.equal(normalizeScannedSetupCode("CS3-unsupported"), "");
+  assert.equal(normalizeScannedSetupCode("CS3-encrypted123"), "CS3-encrypted123");
+  assert.equal(normalizeScannedSetupCode("CSR3-pairing_request"), "");
 });
 
 test("camera failures have actionable privacy-preserving messages", () => {
