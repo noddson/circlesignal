@@ -1,11 +1,14 @@
-import { WORDS } from "./words-2048.js";
+import { randomIndex } from "./random.js";
+import { AGILE_WORDS as WORDS } from "./vendor/agile-words.js";
+import { WORDS as LEGACY_WORDS } from "./words-2048.js";
 
-export { WORDS };
+export { LEGACY_WORDS, WORDS };
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const CROCKFORD_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const DEFAULT_PROOF_WORDS = 6;
 const PROOF_WORD_LENGTHS = [5, 6, 7, 8, 9, 10];
+const WORD_RADIX = BigInt(WORDS.length);
 const CONTEXT_ITERATIONS = 600_000;
 const encoder = new TextEncoder();
 const SETUP_AAD = encoder.encode("CircleSignal/AuthenticatedSetup/v1");
@@ -79,15 +82,19 @@ export function createId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function counterBytes(counter) {
-  let value = BigInt(counter);
-  if (value < 0n) throw new Error("Counter cannot be negative.");
-  const result = new Uint8Array(8);
-  for (let index = 7; index >= 0; index -= 1) {
+function bigIntToBytes(value, length) {
+  const result = new Uint8Array(length);
+  for (let index = length - 1; index >= 0; index -= 1) {
     result[index] = Number(value & 255n);
     value >>= 8n;
   }
   return result;
+}
+
+function counterBytes(counter) {
+  const value = BigInt(counter);
+  if (value < 0n) throw new Error("Counter cannot be negative.");
+  return bigIntToBytes(value, 8);
 }
 
 function concatBytes(...arrays) {
@@ -125,7 +132,8 @@ async function contextMaterialMask(entry, context, label, length, words) {
   if (!keyBytes) return new Uint8Array(length);
   const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(`CircleSignal/ContextMaterial/v1\0${label}`)));
-  return words ? canonicalProofBytes(digest, words) : digest.slice(0, length);
+  // Only the original packed 11-bit state has padding bits that must stay zero.
+  return words && (entry.dictionary ?? 1) === 1 ? legacyProofBytes(digest, words) : digest.slice(0, length);
 }
 
 async function transformContextMaterial(entry, material, context, label, words) {
@@ -158,22 +166,37 @@ function standardDecimal(digest, length) {
   return String(binary % 10 ** length).padStart(length, "0");
 }
 
-export function bytesToWords(bytes, length) {
-  if (!Number.isSafeInteger(length) || length < 1 || length * 11 > bytes.length * 8) throw new Error("The requested word strength exceeds the available digest.");
-  const value = bytesToBigInt(bytes);
-  const totalBits = bytes.length * 8;
-  return Array.from({ length }, (_, index) => {
-    const shift = BigInt(totalBits - 11 * (index + 1));
-    return WORDS[Number((value >> shift) & 2047n)];
-  }).join(" ");
+function wordList(dictionary) {
+  if (dictionary === 1) return LEGACY_WORDS;
+  if (dictionary === 2) return WORDS;
+  throw new Error("Unsupported word dictionary.");
 }
 
-function proofByteLength(words) {
-  return Math.ceil(words * 11 / 8);
+export function bytesToWords(bytes, length, dictionary = 2) {
+  if (!Number.isSafeInteger(length) || length < 1 || length > bytes.length || proofByteLength(length, dictionary) > bytes.length) {
+    throw new Error("The requested word strength exceeds the available digest.");
+  }
+  const list = wordList(dictionary);
+  const radix = BigInt(list.length);
+  let value = bytesToBigInt(bytes);
+  // Original codes take the high 11 bits per word. New ones take the full
+  // integer modulo the number of phrases, with leading zero digits preserved.
+  if (dictionary === 1) value >>= BigInt(bytes.length * 8 - length * 11);
+  const result = new Array(length);
+  for (let index = length - 1; index >= 0; index -= 1) {
+    result[index] = list[Number(value % radix)];
+    value /= radix;
+  }
+  return result.join(" ");
 }
 
-function canonicalProofBytes(bytes, words) {
-  const length = proofByteLength(words);
+function proofByteLength(words, dictionary) {
+  if (dictionary === 1) return Math.ceil(words * 11 / 8);
+  return Math.ceil((WORD_RADIX ** BigInt(words) - 1n).toString(2).length / 8);
+}
+
+function legacyProofBytes(bytes, words) {
+  const length = proofByteLength(words, 1);
   const result = new Uint8Array(bytes).slice(0, length);
   if (result.length !== length) throw new Error("The proof state has the wrong size.");
   const paddingBits = length * 8 - words * 11;
@@ -181,28 +204,26 @@ function canonicalProofBytes(bytes, words) {
   return result;
 }
 
-export function wordsToBytes(phrase, expectedLength) {
+export function wordsToBytes(phrase, expectedLength, dictionary = 2) {
   const parts = normalizeCode(phrase, "words").split(" ").filter(Boolean);
   const length = expectedLength ?? parts.length;
   if (!PROOF_WORD_LENGTHS.includes(length)) throw new Error("Proof phrases must contain between 5 and 10 words.");
   if (parts.length !== length) throw new Error(`Enter all ${length} words.`);
+  const list = wordList(dictionary);
+  const radix = BigInt(list.length);
   let value = 0n;
   for (const word of parts) {
-    const index = WORDS.indexOf(word);
+    const index = list.indexOf(word);
     if (index < 0) throw new Error(`“${word}” is not in the CircleSignal dictionary.`);
-    value = (value << 11n) | BigInt(index);
+    value = value * radix + BigInt(index);
   }
-  const bytes = new Uint8Array(proofByteLength(length));
-  value <<= BigInt(bytes.length * 8 - length * 11);
-  for (let index = bytes.length - 1; index >= 0; index -= 1) {
-    bytes[index] = Number(value & 255n);
-    value >>= 8n;
-  }
-  return bytes;
+  const size = proofByteLength(length, dictionary);
+  if (dictionary === 1) value <<= BigInt(size * 8 - length * 11);
+  return bigIntToBytes(value, size);
 }
 
-export function formatDigest(digest, format = "numeric", length = 6) {
-  if (format === "words") return bytesToWords(digest, length);
+export function formatDigest(digest, format = "numeric", length = 6, dictionary = 2) {
+  if (format === "words") return bytesToWords(digest, length, dictionary);
   if (format === "base32") return encodeCrockfordBase32(digest).slice(0, length);
   if (format === "numeric") {
     if (length <= 8) return standardDecimal(digest, length);
@@ -211,8 +232,8 @@ export function formatDigest(digest, format = "numeric", length = 6) {
   throw new Error("Unsupported code format.");
 }
 
-export function permutationCount(format, length) {
-  const bases = { numeric: 10n, base32: 32n, words: 2048n };
+export function permutationCount(format, length, dictionary = 2) {
+  const bases = { numeric: 10n, base32: 32n, words: BigInt(wordList(dictionary).length) };
   if (!(format in bases) || !Number.isSafeInteger(length) || length < 1) throw new Error("Unsupported permutation calculation.");
   return bases[format] ** BigInt(length);
 }
@@ -231,7 +252,7 @@ export async function generateMutualCode(entry, time = Date.now(), counterOverri
   const counter = counterOverride ?? (entry.method === "totp" ? timeCounter(time, entry.period || 30) : entry.counter);
   const secret = await mutualSecretForContext(entry, context);
   const digest = await hmacForCounter(secret, counter, context, entry.method, entry.codeHash);
-  return formatDigest(digest, entry.format, entry.length);
+  return formatDigest(digest, entry.format, entry.length, entry.dictionary ?? 1);
 }
 
 export function normalizeCode(value, format) {
@@ -264,15 +285,17 @@ export async function verifyMutualCode(input, entry, time = Date.now(), context 
   return { valid: safeEqualText(token, normalizeCode(await generateMutualCode(entry, time, undefined, context), entry.format)), counter: entry.counter };
 }
 
-export async function hashChainStep(value, context = "", words = DEFAULT_PROOF_WORDS) {
-  const prefix = encoder.encode(`CircleSignal/Proof/v1\0${normalizedContext(context)}\0`);
+export async function hashChainStep(value, context = "", words = DEFAULT_PROOF_WORDS, dictionary = 2) {
+  const prefix = encoder.encode(`CircleSignal/Proof/v${dictionary}\0${normalizedContext(context)}\0`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", concatBytes(prefix, value)));
-  return canonicalProofBytes(digest, words);
+  if (dictionary === 1) return legacyProofBytes(digest, words);
+  const state = bytesToBigInt(digest) % permutationCount("words", words, dictionary);
+  return bigIntToBytes(state, proofByteLength(words, dictionary));
 }
 
-export async function deriveChainValue(seed, steps, context = "", words = DEFAULT_PROOF_WORDS) {
+export async function deriveChainValue(seed, steps, context = "", words = DEFAULT_PROOF_WORDS, dictionary = 2) {
   let value = new Uint8Array(seed);
-  for (let index = 0; index < steps; index += 1) value = await hashChainStep(value, context, words);
+  for (let index = 0; index < steps; index += 1) value = await hashChainStep(value, context, words, dictionary);
   return value;
 }
 
@@ -283,11 +306,11 @@ function proofContextMode(entry) {
 
 async function proofContextMask(context, anchor, words) {
   const normalized = normalizedContext(context);
-  if (!normalized) return new Uint8Array(proofByteLength(words));
+  if (!normalized) return new Uint8Array(proofByteLength(words, 1));
   const key = await crypto.subtle.importKey("raw", encoder.encode(normalized), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const message = concatBytes(encoder.encode("CircleSignal/ProofContext/v1\0"), anchor);
   const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, message));
-  return canonicalProofBytes(digest, words);
+  return legacyProofBytes(digest, words);
 }
 
 async function proofValues(entry, context = entry.context || "") {
@@ -301,7 +324,7 @@ async function proofValues(entry, context = entry.context || "") {
   const values = [seed];
   const chainContext = mode === "chain" ? normalized : "";
   for (let index = 1; index <= entry.total; index += 1) {
-    values.push(await hashChainStep(values[index - 1], chainContext, entry.length));
+    values.push(await hashChainStep(values[index - 1], chainContext, entry.length, entry.dictionary ?? 1));
   }
   proofCaches.set(entry, { context: normalized, values });
   return values;
@@ -326,7 +349,7 @@ export async function generateProofPhrase(entry, context = entry.context || "") 
   if (proofContextMode(entry) === "mask" && normalizedContext(context)) {
     value = xorBytes(value, await proofContextMask(context, values[entry.remaining], entry.length));
   }
-  return bytesToWords(value, entry.length);
+  return bytesToWords(value, entry.length, entry.dictionary ?? 1);
 }
 
 export function consumeProof(entry) {
@@ -341,12 +364,13 @@ export async function verifyProofPhrase(phrase, entry, context = entry.context |
   const mode = proofContextMode(entry);
   let anchor = decodeBase64Url(entry.anchor);
   if (mode === "wrap") anchor = await transformContextMaterial(entry, anchor, context, "proof-anchor", entry.length);
-  let candidate = wordsToBytes(phrase, entry.length);
+  const dictionary = entry.dictionary ?? 1;
+  let candidate = wordsToBytes(phrase, entry.length, dictionary);
   if (mode === "mask" && normalizedContext(context)) {
     candidate = xorBytes(candidate, await proofContextMask(context, anchor, entry.length));
   }
   const chainContext = mode === "chain" ? context : "";
-  const expected = await hashChainStep(candidate, chainContext, entry.length);
+  const expected = await hashChainStep(candidate, chainContext, entry.length, dictionary);
   const valid = safeEqualBytes(expected, anchor);
   if (valid) {
     const storedAnchor = mode === "wrap" ? await transformContextMaterial(entry, candidate, context, "proof-anchor", entry.length) : candidate;
@@ -360,7 +384,7 @@ export async function createChannelPair(config) {
   const context = normalizedContext(config.context);
   const common = {
     name: String(config.name || "Private channel").slice(0, 48),
-    dictionary: 1,
+    dictionary: config.scheme === "mutual" && config.format !== "words" ? 1 : 2,
     persisted: false,
   };
   const protection = () => ({ contextProtection: "pbkdf2-wrap", contextSalt: encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))) });
@@ -380,8 +404,11 @@ export async function createChannelPair(config) {
   if (!Number.isSafeInteger(total) || total < 1 || total > 5000) throw new Error("A proof chain must contain between 1 and 5,000 proofs.");
   const length = Number(config.length) || DEFAULT_PROOF_WORDS;
   if (!PROOF_WORD_LENGTHS.includes(length)) throw new Error("A proof phrase must contain between 5 and 10 words.");
-  const seed = canonicalProofBytes(crypto.getRandomValues(new Uint8Array(proofByteLength(length))), length);
-  const anchor = await deriveChainValue(seed, total, "", length);
+  // Each radix digit is sampled independently to cover every possible phrase.
+  let seedValue = 0n;
+  for (let i = 0; i < length; i += 1) seedValue = seedValue * WORD_RADIX + BigInt(randomIndex(WORDS.length));
+  const seed = bigIntToBytes(seedValue, proofByteLength(length, common.dictionary));
+  const anchor = await deriveChainValue(seed, total, "", length, common.dictionary);
   const prover = { ...common, ...protection(), id: createId(), scheme: "proof", role: "prove", remaining: total, total, length };
   const verifier = { ...common, ...protection(), id: createId(), scheme: "proof", role: "verify", remaining: total, total, length };
   prover.seed = encodeBase64Url(await transformContextMaterial(prover, seed, context, "proof-seed", length));
@@ -395,19 +422,20 @@ function serializableEntry(entry) {
   const wrapped = entry.contextProtection === "pbkdf2-wrap";
   if (entry.scheme === "mutual") {
     const version = entry.codeHash === "SHA-256" ? 7 : wrapped ? 6 : 5;
-    return { v: version, q: "mutual", n: entry.name, ...(wrapped ? { w: 1, s: entry.contextSalt } : {}), m: entry.method, k: entry.secret, p: entry.period, c: entry.counter, f: entry.format, l: entry.length, d: 1 };
+    return { v: version, q: "mutual", n: entry.name, ...(wrapped ? { w: 1, s: entry.contextSalt } : {}), m: entry.method, k: entry.secret, p: entry.period, c: entry.counter, f: entry.format, l: entry.length, d: entry.dictionary ?? 1 };
   }
-  return { v: wrapped ? 6 : 5, q: "proof", n: entry.name, ...(wrapped ? { w: 1, s: entry.contextSalt } : {}), r: entry.role, z: entry.role === "prove" ? entry.seed : entry.anchor, e: entry.remaining, t: entry.total, l: entry.length, d: 1 };
+  return { v: wrapped ? 6 : 5, q: "proof", n: entry.name, ...(wrapped ? { w: 1, s: entry.contextSalt } : {}), r: entry.role, z: entry.role === "prove" ? entry.seed : entry.anchor, e: entry.remaining, t: entry.total, l: entry.length, d: entry.dictionary ?? 1 };
 }
 
 function entryFromSetupData(data) {
-  if (![3, 4, 5, 6, 7].includes(data.v) || data.d !== 1 || !["mutual", "proof"].includes(data.q)) throw new Error();
+  if (![3, 4, 5, 6, 7].includes(data.v) || ![1, 2].includes(data.d) || !["mutual", "proof"].includes(data.q)) throw new Error();
   const wrapped = data.v >= 6;
   if (wrapped && (data.w !== 1 || decodeBase64Url(data.s).length !== 16)) throw new Error();
   if (data.v === 7 && data.q !== "mutual") throw new Error();
   const protection = wrapped ? { contextProtection: "pbkdf2-wrap", contextSalt: data.s } : {};
-  const common = { id: createId(), name: String(data.n || "Private channel").slice(0, 48), ...protection, scheme: data.q, dictionary: 1, persisted: false };
+  const common = { id: createId(), name: String(data.n || "Private channel").slice(0, 48), ...protection, scheme: data.q, dictionary: data.d, persisted: false };
   if (data.q === "mutual") {
+    if (data.d === 2 && (data.v !== 7 || data.f !== "words")) throw new Error();
     if (!["totp", "hotp"].includes(data.m) || !["numeric", "base32", "words"].includes(data.f)) throw new Error();
     const secret = decodeBase32(data.k);
     if (secret.length < 16 || secret.length > 64) throw new Error();
@@ -417,10 +445,12 @@ function entryFromSetupData(data) {
     const algorithm = data.v === 7 ? { codeHash: "SHA-256" } : {};
     return { ...common, ...algorithm, method: data.m, secret: data.k, period: 30, counter: Number.isSafeInteger(data.c) && data.c >= 0 ? data.c : 0, format: data.f, length: data.l };
   }
+  if (data.d === 2 && data.v !== 6) throw new Error();
   if (!["prove", "verify"].includes(data.r) || !PROOF_WORD_LENGTHS.includes(data.l) || !Number.isSafeInteger(data.e) || data.e < 0 || !Number.isSafeInteger(data.t) || data.t < data.e || data.t < 1 || data.t > 5000) throw new Error();
   const material = decodeBase64Url(data.z);
-  if (material.length !== proofByteLength(data.l)) throw new Error();
-  if (!safeEqualBytes(material, canonicalProofBytes(material, data.l))) throw new Error();
+  if (material.length !== proofByteLength(data.l, data.d)) throw new Error();
+  // V2 wraps the entire state with XOR. Every byte pattern is valid on the wire.
+  if (data.d === 1 && !safeEqualBytes(material, legacyProofBytes(material, data.l))) throw new Error();
   const legacyMode = data.v === 5 ? { proofContextMode: "mask" } : data.v < 5 ? { proofContextMode: "chain" } : {};
   return { ...common, ...legacyMode, role: data.r, [data.r === "prove" ? "seed" : "anchor"]: data.z, remaining: data.e, total: data.t, length: data.l };
 }
@@ -435,7 +465,7 @@ export function deserializeChannelSetup(bytes) {
 
 function setupPassphraseWords(passphrase) {
   const words = normalizeCode(String(passphrase || ""), "words").split(" ").filter(Boolean);
-  if (words.length !== SETUP_PASSPHRASE_WORDS || words.some((word) => !WORDS.includes(word))) {
+  if (words.length !== SETUP_PASSPHRASE_WORDS || ![WORDS, LEGACY_WORDS].some(list => words.every(word => list.includes(word)))) {
     throw new Error("Enter the complete eight-word setup passphrase.");
   }
   return words;
@@ -470,8 +500,7 @@ function protectedSetupEnvelope(input) {
 }
 
 export function generateSetupPassphrase() {
-  const random = crypto.getRandomValues(new Uint32Array(SETUP_PASSPHRASE_WORDS));
-  return Array.from(random, (value) => WORDS[value & 2047]).join(" ");
+  return Array.from({ length: SETUP_PASSPHRASE_WORDS }, () => WORDS[randomIndex(WORDS.length)]).join(" ");
 }
 
 export function isProtectedSetupCode(input) {

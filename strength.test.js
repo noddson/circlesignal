@@ -28,18 +28,18 @@ test("values between anchors use the greatest threshold they meet", () => {
   assert.equal(entropyClassification(12), "Very Weak");
 });
 
-test("mutual and one-way word options show identical entropy", () => {
+test("new mutual and one-way word options use the full AgileWords list", () => {
   const expected = new Map([
-    [4, "4 words · 44 bits"],
-    [5, "5 words · 55 bits"],
-    [6, "6 words · 66 bits"],
-    [7, "7 words · 77 bits"],
-    [8, "8 words · 88 bits"],
-    [9, "9 words · 99 bits"],
-    [10, "10 words · 110 bits"],
+    [4, "4 words · 56 bits"],
+    [5, "5 words · 70 bits"],
+    [6, "6 words · 84 bits"],
+    [7, "7 words · 99 bits"],
+    [8, "8 words · 113 bits"],
+    [9, "9 words · 127 bits"],
+    [10, "10 words · 141 bits"],
   ]);
   for (const [words, label] of expected) {
-    assert.equal(entropyBits("words", words), words * 11);
+    assert.equal(entropyBits("words", words), Math.floor(words * Math.log2(18325)));
     assert.equal(strengthOptionLabel("words", words), label);
   }
 });

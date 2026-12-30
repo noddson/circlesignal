@@ -1,6 +1,14 @@
 # Third-party notices
 
-CircleSignal vendors the following browser-side QR components so setup codes and camera frames can remain local and the feature can work after the page has loaded.
+CircleSignal bundles these components locally so the app and password generator can use them offline once loaded.
+
+## 1Password AgileWords
+
+Copyright 2018 AgileBits, Inc.
+
+New CircleSignal word codes, proof phrases and the standalone password generator use the [AgileWords list from 1Password’s Strong Password Generator](https://github.com/1Password/spg/blob/208cdea51360df67970a273236aff9e6c12f2d1b/agilewords.go). We converted the Go string slice to a JavaScript module in `vendor/agile-words.js`, preserving all 18,325 words in their original order.
+
+The complete Apache-2.0 license is included at `vendor/agile-words-LICENSE.txt`.
 
 ## qrcode-generator 2.0.4
 

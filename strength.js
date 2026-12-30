@@ -1,3 +1,5 @@
+import { AGILE_WORDS } from "./vendor/agile-words.js";
+
 const ENTROPY_LEVELS = [
   [110, "Legendary"],
   [99, "Fantastic"],
@@ -16,7 +18,7 @@ export function entropyBits(format, length) {
   if (!Number.isSafeInteger(length) || length < 1) throw new Error("Unsupported strength length.");
   if (format === "numeric") return Math.floor(length * Math.log2(10));
   if (format === "base32") return length * 5;
-  if (format === "words") return length * 11;
+  if (format === "words") return Math.floor(length * Math.log2(AGILE_WORDS.length));
   throw new Error("Unsupported strength format.");
 }
 

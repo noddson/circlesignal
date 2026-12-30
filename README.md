@@ -14,6 +14,16 @@ Then open [http://localhost:4173](http://localhost:4173).
 
 All application code still runs in the browser. The local server only delivers the static HTML, CSS, and JavaScript files. Use the same URL and port each time because browser storage is scoped to its origin.
 
+## Standalone password generator
+
+Open [password.html](http://localhost:4173/password.html) directly, or append `password.html` to the deployed site’s base URL. The generator has no link on the CircleSignal home page. It runs locally after loading and never reads the vault, saves passwords or sends them to a server. **Copy password** puts the current password on the system clipboard.
+
+- **Random** generates 1–128 characters. Set exact counts for digits and symbols. Uppercase and lowercase letters fill the other positions. The default is 24 characters with four digits and four symbols.
+- **Memorable** draws 1–24 words independently from the 18,325-word AgileWords list. Select lowercase or uppercase for the whole password. By default, the generator picks eight words and a fresh random symbol between each pair. A fixed separator is also available.
+- **Allowed symbols** controls the pool for both random characters and random separators. Clear the selection and choose individual symbols for sites with specific restrictions. A symbol may appear more than once.
+
+The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Fixed separators and user-selected case add no randomness.
+
 ## Simple mode
 
 Once a channel is available, **Simple mode** replaces the normal workspace with one large active code or proof phrase, the person's name and photo, and a visual list of the other available channels. The mode preference is stored in local browser storage for that origin. Pressing the camera icon opens the operating system's image picker; saved-channel photos are resized locally and stored inside the encrypted vault entry.
@@ -93,7 +103,9 @@ Access tokens are held only in page memory and are discarded when the vault secu
 ## Trust models
 
 - Mutual time-based and counter-based channels store the same secret on both devices. New pairs use HMAC-SHA-256 with 256-bit secrets. Existing mutual pairs keep HMAC-SHA-1 for compatibility until both devices replace the pair.
-- One-way proof gives the prover a private hash-chain seed and the verifier only the current anchor. An accepting verifier advances its own local anchor so that same state rejects the phrase afterward; this is not global replay prevention and can be undone by state rollback or replacement. New channels require 5 to 10 words: 5 (Good, 55 bits), 6 (Strong, 66 bits), 7 (Great, 77 bits), 8 (Excellent, 88 bits), 9 (Fantastic, 99 bits), or 10 (Legendary, 110 bits). Four-word proofs and setup imports are rejected as too weak.
+- One-way proof gives the prover a private hash-chain seed and the verifier only the current anchor. An accepting verifier advances its own local anchor so that same state rejects the phrase afterward. State rollback or replacement can undo that protection. Proofs require 5 to 10 words.
+- New word codes and proof phrases use dictionary 2, the [18,325-entry AgileWords list](THIRD_PARTY_NOTICES.md#1password-agilewords). Each word adds about 14.16 bits of displayed code space. The strength selector rounds down to 84 bits for a six-word code. Both devices need the updated app to pair a new word channel.
+- Existing channels and setup codes keep the original 2,048-word BIP-39 dictionary and 11-bit encoding. Older vault entries without a dictionary marker also use this original format. To change dictionaries for an existing relationship, create a new channel together.
 - Context is an optional shared secret fixed by the creator. For new channels, PBKDF2-HMAC-SHA-256 (600,000 rounds) derives a key with a separate random salt for each device. HMAC-SHA-256 derives the mask that CircleSignal XORs with that device’s secret, seed, or anchor. The context stays in page memory. Setup codes and vault entries carry the salt and masked channel material.
 - Both people re-enter the context when generating or checking a code or proof. Omitting a configured context or entering the same incorrect value produces unrelated results. Short displayed codes can still match by chance.
 - A context is closer to an additional secret than a public cryptographic salt. Use a strong, memorable value if relying on it: someone with setup material and an observed valid code may be able to test context guesses offline.
@@ -121,7 +133,7 @@ The green details card beneath each strength selector gives the qualitative rati
 
 ## Browser security policy
 
-- The application and privacy-policy pages enforce a restrictive Content Security Policy before loading any resources and send no referrer information on outbound navigation.
+- The application, password generator and privacy policy enforce a restrictive Content Security Policy before loading any resources and send no referrer information on outbound navigation. The generator allows only local scripts, styles and images, and blocks network API calls and form submissions.
 - `_headers` defines the complete response-header policy for header-capable static hosts or reverse proxies, including clickjacking protection, MIME-sniffing protection, browser-feature restrictions, cross-origin opener/resource policies, and HSTS.
 - GitHub Pages supplies HTTPS/HSTS but does not apply repository `_headers` files. On the current GitHub Pages deployment, the CSP and referrer policy are enforced through HTML metadata; the remaining response-only controls require a header-capable host or proxy in front of the site.
 
