@@ -24,6 +24,8 @@ Open [password.html](http://localhost:4173/password.html) directly, or append `p
 
 The generator remembers the last mode and each mode’s last valid settings in this browser’s local storage. Reopening the page generates a fresh password. If storage is blocked, the settings last only until you close or reload the page.
 
+On iPhone, iPad and Mac, **Add to Apple Passwords** copies the generated password and runs a shortcut named **Open Passwords**. To set it up once, create that shortcut in Shortcuts with one **Open App** action and select **Passwords**. The shortcut URL contains only the shortcut name. In Passwords, choose **+**, enter the website and username, paste the password and save. If the browser blocks the switch, use the retry link or open Passwords manually.
+
 The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Mixed case adds one bit per word. Fixed separators and lowercase add no randomness.
 
 Select **ⓘ** beside the entropy estimate to see the CircleSignal strength rating and exact number of possible passwords. The panel uses the same illustrative rate of 20 billion guesses per second as the code strength display. It uses the full count to estimate the average time to guess and the time to try all possibilities. Actual offline guessing speeds vary with hardware and password storage.

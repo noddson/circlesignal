@@ -1,15 +1,15 @@
 import { generatePassword, passwordPossibilities, SYMBOLS, WORD_COUNT } from "./password-generator.js";
+import { bindPasswordActions } from "./password-actions.js";
 import { readPasswordSettings, writePasswordSettings } from "./password-settings.js";
 import { strengthSummary } from "./strength.js";
 
 const $ = (selector) => document.querySelector(selector);
 const password = $("#password");
 const problem = $("#problem");
-const copy = $("#copy");
 const picker = $("#picker");
 const counters = [...document.querySelectorAll('input[type="number"]')];
 let current = "";
-let copyTimer;
+const resetCopy = bindPasswordActions(window, () => current);
 
 for (const symbol of SYMBOLS) {
   const button = document.createElement("button");
@@ -128,17 +128,9 @@ function showStrength(options) {
   $("#explanation").textContent = explain(options);
 }
 
-function resetCopy() {
-  clearTimeout(copyTimer);
-  copy.querySelector("span").textContent = "Copy password";
-  $("#copy-help").hidden = true;
-  $("#status").textContent = "";
-}
-
 function refresh({ remember = false } = {}) {
   const options = readOptions($('input[name="mode"]:checked').value);
   syncControls(options);
-  resetCopy();
   current = "";
   try {
     showStrength(options);
@@ -151,7 +143,8 @@ function refresh({ remember = false } = {}) {
   }
   $(".entropy").hidden = !current;
   password.hidden = !current;
-  copy.disabled = $("#regenerate").disabled = !current;
+  $("#regenerate").disabled = !current;
+  resetCopy();
   displayPassword();
   if (remember && current) {
     settings[options.mode] = options;
@@ -182,23 +175,6 @@ for (const action of [$("#all"), $("#none")]) {
 $("#regenerate").addEventListener("click", () => {
   refresh();
   if (current) $("#status").textContent = "New password generated.";
-});
-
-copy.addEventListener("click", async () => {
-  const value = current;
-  if (!value) return;
-  resetCopy();
-  try {
-    await navigator.clipboard.writeText(value);
-    if (value !== current) return;
-    copy.querySelector("span").textContent = "Copied!";
-    $("#status").textContent = "Password copied.";
-    copyTimer = setTimeout(resetCopy, 2000);
-  } catch {
-    if (value !== current) return;
-    $("#copy-help").hidden = false;
-    $("#status").textContent = $("#copy-help").textContent;
-  }
 });
 
 window.addEventListener("pagehide", () => {
