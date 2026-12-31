@@ -13,6 +13,16 @@ test("strength estimates use the exact number of possibilities before rounding b
   for (const invalid of [0n, -1n, 1]) assert.throws(() => strengthSummary(invalid));
 });
 
+test("guessing estimates show thousands as digits with the same three significant figures", () => {
+  const fiveWords = strengthSummary(18_325n ** 5n);
+  assert.equal(fiveWords.average, "1640 years");
+  assert.equal(fiveWords.exhaustive, "3270 years");
+
+  const year = 20_000_000_000n * 31_557_600n;
+  assert.equal(strengthSummary(1_000n * year).exhaustive, "1000 years");
+  assert.equal(strengthSummary(1_000_000n * year).exhaustive, "1 million years");
+});
+
 test("large counts keep whole-bit precision and finite time estimates", () => {
   const boundary = strengthSummary(2n ** 177n - 1n);
   assert.equal(boundary.bits, 176);

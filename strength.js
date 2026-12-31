@@ -58,7 +58,12 @@ function formatDuration(seconds) {
     return `${coefficient} × 10${power} years`;
   }
   if (years >= 1000) {
-    const number = years.toLocaleString("en-US", { notation: "compact", compactDisplay: "long", maximumSignificantDigits: 3 });
+    const number = years.toLocaleString("en-US", {
+      notation: years < 1_000_000 ? "standard" : "compact",
+      compactDisplay: "long",
+      maximumSignificantDigits: 3,
+      useGrouping: false,
+    });
     return `${number} years`;
   }
   return durationIn(years, "year");
