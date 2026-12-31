@@ -153,6 +153,8 @@ function refresh({ remember = false } = {}) {
 }
 
 document.addEventListener("input", event => {
+  // Shortcut setup must leave the displayed password and generator settings alone.
+  if (event.target.id === "apple-setup") return;
   if (event.target.type === "range") event.target.nextElementSibling.value = event.target.value;
   if (event.target.name === "mode") restoreMode(event.target.value);
   refresh({ remember: true });

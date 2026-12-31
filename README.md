@@ -24,7 +24,9 @@ Open [password.html](http://localhost:4173/password.html) directly, or append `p
 
 The generator remembers the last mode and each mode’s last valid settings in this browser’s local storage. Reopening the page generates a fresh password. If storage is blocked, the settings last only until you close or reload the page.
 
-On iPhone, iPad and Mac, **Add to Apple Passwords** copies the generated password and runs a shortcut named **Open Passwords**. To set it up once, create that shortcut in Shortcuts with one **Open App** action and select **Passwords**. The shortcut URL contains only the shortcut name. In Passwords, choose **+**, enter the website and username, paste the password and save. If the browser blocks the switch, use the retry link or open Passwords manually.
+On iPhone, iPad and Mac, turn on **Launch Apple Passwords** below **Allowed symbols** to see the setup instructions. In Shortcuts, create **Open Passwords** with one **Open App** action that opens **Passwords**. Select **Done** in the generator to show **Add to Apple Passwords** and remember your choice in this browser. Escape cancels setup. Turning the switch off hides the button and clears this preference without deleting the shortcut.
+
+**Add to Apple Passwords** copies the current password and runs the shortcut. The shortcut URL contains only the shortcut name. If the browser blocks the switch to Shortcuts, select **Run Open Passwords** to retry. You paste and save the password in the Passwords app.
 
 The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Mixed case adds one bit per word. Fixed separators and lowercase add no randomness.
 
