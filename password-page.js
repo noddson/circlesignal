@@ -1,4 +1,5 @@
-import { generatePassword, passwordEntropy, SYMBOLS, WORD_COUNT } from "./password-generator.js";
+import { generatePassword, passwordPossibilities, SYMBOLS, WORD_COUNT } from "./password-generator.js";
+import { strengthSummary } from "./strength.js";
 
 const $ = (selector) => document.querySelector(selector);
 const password = $("#password");
@@ -97,6 +98,25 @@ function explain(options) {
   return `Each word comes from ${WORD_COUNT.toLocaleString("en-US")} AgileWords entries, adding about ${Math.log2(WORD_COUNT).toFixed(2)} bits. ${casing} ${separator}`;
 }
 
+function showStrength(options) {
+  const possibilities = passwordPossibilities(options);
+  const { bits, label, rate, average, exhaustive } = strengthSummary(possibilities);
+  const entropy = `${bits} ${bits === 1 ? "bit" : "bits"} of entropy`;
+  $("#entropy").textContent = entropy + (bits < 55 ? " · Low" : "");
+  $("#signal").classList.toggle("low", bits < 55);
+  $("#rating").classList.toggle("low", bits < 55);
+  $("#rating-label").textContent = label;
+  $("#rating-bits").textContent = entropy;
+  $("#guess-rate").textContent = `${rate} guesses/sec`;
+  $("#average-time").textContent = average;
+  $("#exhaustive-time").textContent = exhaustive;
+  // Keep groups of three digits intact when a long count wraps.
+  const groups = possibilities.toLocaleString("en-US").split(",");
+  $("#possibilities").replaceChildren(...groups.flatMap((group, index) =>
+    index === 0 ? [group] : [",", document.createElement("wbr"), group]));
+  $("#explanation").textContent = explain(options);
+}
+
 function resetCopy() {
   clearTimeout(copyTimer);
   copy.querySelector("span").textContent = "Copy password";
@@ -110,16 +130,13 @@ function refresh() {
   resetCopy();
   current = "";
   try {
-    const bits = passwordEntropy(options);
+    showStrength(options);
     current = generatePassword(options);
-    $("#entropy").textContent = `${bits} bits of entropy${bits < 55 ? " · Low" : ""}`;
-    $("#signal").classList.toggle("low", bits < 55);
-    $("#explanation").textContent = explain(options);
     problem.hidden = true;
   } catch (error) {
     problem.textContent = error instanceof RangeError ? error.message : "Secure randomness is unavailable in this browser.";
     problem.hidden = false;
-    $("#explanation").textContent = "";
+    $("#about").hidePopover?.();
   }
   $(".entropy").hidden = !current;
   password.hidden = !current;

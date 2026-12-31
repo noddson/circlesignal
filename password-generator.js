@@ -1,4 +1,5 @@
 import { randomIndex } from "./random.js";
+import { wholeEntropyBits } from "./strength.js";
 import { AGILE_WORDS } from "./vendor/agile-words.js";
 
 export const WORD_COUNT = AGILE_WORDS.length;
@@ -82,23 +83,24 @@ function combinations(n, k) {
   return count;
 }
 
-export function passwordEntropy(options) {
+export function passwordPossibilities(options) {
   validate(options);
   const { allowedSymbols = SYMBOLS } = options;
   if (options.mode === "memorable") {
     const choices = options.separator === "random" ? allowedSymbols.length : 1;
     const casesPerWord = options.wordCase === "mixed" ? 2 : 1;
-    const possibilities = BigInt(WORD_COUNT * casesPerWord) ** BigInt(options.words)
+    return BigInt(WORD_COUNT * casesPerWord) ** BigInt(options.words)
       * BigInt(choices) ** BigInt(options.words - 1);
-    return possibilities.toString(2).length - 1;
   }
 
   const { length, digits, symbols } = options;
   const placements = combinations(length, digits) * combinations(length - digits, symbols);
-  const possibilities = placements
+  return placements
     * BigInt(DIGITS.length) ** BigInt(digits)
     * BigInt(allowedSymbols.length) ** BigInt(symbols)
     * BigInt(LETTERS.length) ** BigInt(length - digits - symbols);
-  // Exact floor(log2) even when the count is too large for a Number.
-  return possibilities.toString(2).length - 1;
+}
+
+export function passwordEntropy(options) {
+  return wholeEntropyBits(passwordPossibilities(options));
 }

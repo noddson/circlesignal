@@ -31,3 +31,47 @@ export function strengthOptionLabel(format, length) {
   const unit = format === "words" ? "words" : "characters";
   return `${length} ${unit} · ${entropyBits(format, length)} bits`;
 }
+
+const GUESSES_PER_SECOND = 20_000_000_000;
+
+export function wholeEntropyBits(possibilities) {
+  if (typeof possibilities !== "bigint" || possibilities < 1n) throw new RangeError("Expected a positive possibility count.");
+  // The binary length gives floor(log2) without rounding a large integer first.
+  return possibilities.toString(2).length - 1;
+}
+
+function durationIn(value, unit) {
+  const number = value.toLocaleString("en-US", { maximumFractionDigits: value < 10 ? 2 : value < 100 ? 1 : 0 });
+  return `${number} ${unit}${number === "1" ? "" : "s"}`;
+}
+
+function formatDuration(seconds) {
+  if (seconds < 1) return "under 1 second";
+  if (seconds < 60) return durationIn(seconds, "second");
+  if (seconds < 3600) return durationIn(seconds / 60, "minute");
+  if (seconds < 86_400) return durationIn(seconds / 3600, "hour");
+  if (seconds < 31_557_600) return durationIn(seconds / 86_400, "day");
+  const years = seconds / 31_557_600;
+  if (years >= 1e15) {
+    const [coefficient, exponent] = years.toExponential(2).split("e+");
+    const power = exponent.replace(/\d/g, digit => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit]);
+    return `${coefficient} × 10${power} years`;
+  }
+  if (years >= 1000) {
+    const number = years.toLocaleString("en-US", { notation: "compact", compactDisplay: "long", maximumSignificantDigits: 3 });
+    return `${number} years`;
+  }
+  return durationIn(years, "year");
+}
+
+export function strengthSummary(possibilities) {
+  const bits = wholeEntropyBits(possibilities);
+  const seconds = Number(possibilities) / GUESSES_PER_SECOND;
+  return {
+    bits,
+    label: entropyClassification(bits),
+    rate: `${GUESSES_PER_SECOND / 1e9} billion`,
+    average: formatDuration(seconds / 2),
+    exhaustive: formatDuration(seconds),
+  };
+}

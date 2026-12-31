@@ -24,6 +24,8 @@ Open [password.html](http://localhost:4173/password.html) directly, or append `p
 
 The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Mixed case adds one bit per word. Fixed separators and lowercase add no randomness.
 
+Select **ⓘ** beside the entropy estimate to see the CircleSignal strength rating and exact number of possible passwords. The panel uses the same illustrative rate of 20 billion guesses per second as the code strength display. It uses the full count to estimate the average time to guess and the time to try all possibilities. Actual offline guessing speeds vary with hardware and password storage.
+
 ## Simple mode
 
 Once a channel is available, **Simple mode** replaces the normal workspace with one large active code or proof phrase, the person's name and photo, and a visual list of the other available channels. The mode preference is stored in local browser storage for that origin. Pressing the camera icon opens the operating system's image picker; saved-channel photos are resized locally and stored inside the encrypted vault entry.

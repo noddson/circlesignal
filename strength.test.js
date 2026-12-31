@@ -1,7 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { entropyBits, entropyClassification, strengthOptionLabel } from "./strength.js";
+import { entropyBits, entropyClassification, strengthOptionLabel, strengthSummary } from "./strength.js";
+
+test("strength estimates use the exact number of possibilities before rounding bits", () => {
+  assert.deepEqual(strengthSummary(100_000_000_000n), {
+    bits: 36, label: "Mediocre", rate: "20 billion", average: "2.5 seconds", exhaustive: "5 seconds",
+  });
+  assert.deepEqual(strengthSummary(1n), {
+    bits: 0, label: "Very Weak", rate: "20 billion", average: "under 1 second", exhaustive: "under 1 second",
+  });
+  for (const invalid of [0n, -1n, 1]) assert.throws(() => strengthSummary(invalid));
+});
+
+test("large counts keep whole-bit precision and finite time estimates", () => {
+  const boundary = strengthSummary(2n ** 177n - 1n);
+  assert.equal(boundary.bits, 176);
+  assert.equal(boundary.label, "Legendary");
+  for (const count of [94n ** 128n, 36_650n ** 24n * 32n ** 23n]) {
+    const { average, exhaustive } = strengthSummary(count);
+    for (const duration of [average, exhaustive]) {
+      assert.match(duration, /^\d.*years$/);
+      assert.doesNotMatch(duration, /NaN|Infinity|∞/);
+    }
+  }
+});
 
 test("entropy anchors use the shared classification table", () => {
   const levels = [

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { generatePassword, passwordEntropy, SYMBOLS } from "./password-generator.js";
+import { generatePassword, passwordEntropy, passwordPossibilities, SYMBOLS } from "./password-generator.js";
 import { AGILE_WORDS } from "./vendor/agile-words.js";
 
 const random = { mode: "random", length: 24, digits: 4, symbols: 4 };
@@ -19,8 +19,10 @@ test("random passwords contain the exact requested counts, including zero and fu
 
 test("random entropy counts both character choices and distinct arrangements", () => {
   // Five positions allow 10 pairs of digit positions and 3 remaining symbol positions.
-  const possibilities = 10 * 3 * 10 ** 2 * 32 * 52 ** 2;
-  assert.equal(passwordEntropy({ ...random, length: 5, digits: 2, symbols: 1 }), Math.floor(Math.log2(possibilities)));
+  const settings = { ...random, length: 5, digits: 2, symbols: 1 };
+  const possibilities = 10n * 3n * 10n ** 2n * 32n * 52n ** 2n;
+  assert.equal(passwordPossibilities(settings), possibilities);
+  assert.equal(passwordEntropy(settings), Math.floor(Math.log2(Number(possibilities))));
   assert.equal(passwordEntropy({ ...random, digits: 0, symbols: 0 }), Math.floor(24 * Math.log2(52)));
   assert.equal(passwordEntropy({ ...random, digits: 24, symbols: 0 }), Math.floor(24 * Math.log2(10)));
   assert.equal(passwordEntropy({ ...random, length: 128, digits: 0, symbols: 128 }), 640);
@@ -32,6 +34,7 @@ test("the allowed symbol set controls both output and entropy", () => {
   assert.doesNotMatch(SYMBOLS, /[A-Za-z0-9\s]/);
   const onlySymbols = { ...random, digits: 0, symbols: 24, allowedSymbols: "!" };
   assert.equal(generatePassword(onlySymbols), "!".repeat(24));
+  assert.equal(passwordPossibilities(onlySymbols), 1n);
   assert.equal(passwordEntropy(onlySymbols), 0);
   const pair = { ...onlySymbols, allowedSymbols: "<&" };
   assert.match(generatePassword(pair), /^[<&]{24}$/);
@@ -84,6 +87,16 @@ test("mixed case adds one bit per word with fixed or random separators", () => {
   }
 });
 
+test("memorable counts include case choices per word and symbol choices per gap", () => {
+  const lower = { ...memorable, words: 5 };
+  const mixed = { ...lower, wordCase: "mixed" };
+  const gaps = { ...mixed, separator: "random", allowedSymbols: "#!@" };
+  assert.equal(passwordPossibilities(lower), 18_325n ** 5n);
+  assert.equal(passwordPossibilities(mixed), (18_325n * 2n) ** 5n);
+  assert.equal(passwordPossibilities(gaps), (18_325n * 2n) ** 5n * 3n ** 4n);
+  assert.equal(passwordPossibilities({ ...gaps, words: 1, allowedSymbols: "" }), 36_650n);
+});
+
 test("each random word separator comes from the allowed symbols and adds entropy", () => {
   const options = { ...memorable, words: 8, separator: "random", allowedSymbols: "!$#@" };
   assert.match(generatePassword(options), /^[a-z]+(?:[!$#@][a-z]+){7}$/);
@@ -114,6 +127,7 @@ test("generation and entropy reject invalid or impossible settings", () => {
     { ...memorable, separator: "random", allowedSymbols: "" },
   ]) {
     assert.throws(() => generatePassword(settings));
+    assert.throws(() => passwordPossibilities(settings));
     assert.throws(() => passwordEntropy(settings));
   }
 });

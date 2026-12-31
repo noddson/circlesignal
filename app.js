@@ -24,7 +24,7 @@ import { GOOGLE_DRIVE_CLIENT_ID } from "./google-drive-config.js";
 import { createVaultBackupEnvelope, GoogleDriveVaultBackup } from "./google-drive.js";
 import { loadBuildVersion } from "./build-version.js";
 import { initialsForName, photoDataUrl, readSimpleModePreference, writeSimpleModePreference } from "./simple-mode.js";
-import { entropyBits, entropyClassification, strengthOptionLabel } from "./strength.js";
+import { entropyBits, strengthOptionLabel, strengthSummary } from "./strength.js";
 import { appendAuditLog, AUDIT_ACTION_LABELS, AUDIT_ACTIONS, auditLogViewingEnabled, clearPendingAuditLog, clearVaultUnlockFailures, mergeAuditLogs, noteVaultUnlockFailure, readPendingAuditLog, writePendingAuditLog } from "./audit-log.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -32,7 +32,6 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const LENGTHS = { numeric: [4, 6, 8, 10, 12, 16], base32: [4, 6, 8, 10, 12, 16], words: [4, 5, 6, 7, 8] };
 const PROOF_LENGTHS = [5, 6, 7, 8, 9, 10];
 const FORMAT_HELP = { numeric: "Familiar and easy to read aloud.", base32: "Uses 0–9 and uppercase letters except I, L, O, and U. Typed O maps to 0; I or L maps to 1.", words: "Uses all 18,325 words in the AgileWords dictionary." };
-const ESTIMATE_RATE = 20_000_000_000;
 
 const el = {
   setupStart: $("#setup-start"), importView: $("#import-view"), shareView: $("#share-view"),
@@ -259,33 +258,14 @@ function resetFingerprintConfirmation() {
   el.setupFingerprintSubmit.disabled = true;
 }
 
-function conciseNumber(value) {
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: value < 10 ? 2 : value < 100 ? 1 : 0 }).format(value);
-}
-
-function formatDuration(seconds) {
-  if (seconds < 1) return "under 1 second";
-  if (seconds < 60) return `${conciseNumber(seconds)} seconds`;
-  if (seconds < 3600) return `${conciseNumber(seconds / 60)} minutes`;
-  if (seconds < 86_400) return `${conciseNumber(seconds / 3600)} hours`;
-  if (seconds < 31_557_600) return `${conciseNumber(seconds / 86_400)} days`;
-  const years = seconds / 31_557_600;
-  if (years >= 1_000_000_000) return `${conciseNumber(years / 1_000_000_000)} billion years`;
-  if (years >= 1_000_000) return `${conciseNumber(years / 1_000_000)} million years`;
-  if (years >= 1000) return `${conciseNumber(years / 1000)} thousand years`;
-  return `${conciseNumber(years)} years`;
-}
-
 function strengthRatingMarkup(format, length, proof = false) {
-  const bits = entropyBits(format, length);
   const permutations = permutationCount(format, length);
-  const exhaustiveSeconds = Number(permutations) / ESTIMATE_RATE;
+  const { bits, label, rate, average, exhaustive } = strengthSummary(permutations);
   const noun = format === "words" ? "phrases" : "codes";
   const relevance = proof
     ? "This offline model matters if the verifier anchor is exposed; it does not determine whether the request is safe. Actual attacks vary."
     : "This does not estimate recovery of the shared secret: a displayed mutual code does not provide an offline correctness test or determine whether the request is safe. Actual attacks vary.";
-  const details = `${permutations.toLocaleString("en-US")} possible ${noun}. At 20 billion trials/second: ${formatDuration(exhaustiveSeconds / 2)} on average, or ${formatDuration(exhaustiveSeconds)} to exhaust every possibility. ${relevance}`;
-  const label = entropyClassification(bits);
+  const details = `${permutations.toLocaleString("en-US")} possible ${noun}. At ${rate} trials per second, it would take ${average} on average or ${exhaustive} to try every possibility. ${relevance}`;
   return `<details class="strength-disclosure"><summary><strong>${label}</strong><span class="rating-bits">~${bits} bits raw guess space</span></summary><p>${details} Learn more here: <a href="https://en.wikipedia.org/wiki/Phishing" target="_blank" rel="noopener noreferrer">Phishing</a>.</p></details>`;
 }
 
