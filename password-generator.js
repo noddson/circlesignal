@@ -19,7 +19,7 @@ function validateSymbols(allowedSymbols, count) {
   }
 }
 
-function validate({ mode, length, digits, symbols, allowedSymbols = SYMBOLS, words, wordCase, separator }) {
+export function validatePasswordOptions({ mode, length, digits, symbols, allowedSymbols = SYMBOLS, words, wordCase, separator }) {
   if (mode === "memorable") {
     if (!Number.isInteger(words) || words < 1 || words > 24) {
       throw new RangeError("Choose a whole number of words from 1 to 24.");
@@ -27,7 +27,7 @@ function validate({ mode, length, digits, symbols, allowedSymbols = SYMBOLS, wor
     if (!["lower", "mixed"].includes(wordCase) || !["random", " ", "-", ".", "_"].includes(separator)) {
       throw new RangeError("Choose a word case and separator.");
     }
-    if (separator === "random") validateSymbols(allowedSymbols, words - 1);
+    validateSymbols(allowedSymbols, separator === "random" ? words - 1 : 0);
     return;
   }
   if (mode !== "random") throw new RangeError("Choose a password type.");
@@ -48,7 +48,7 @@ function sample(pool, count) {
 }
 
 export function generatePassword(options) {
-  validate(options);
+  validatePasswordOptions(options);
   const { allowedSymbols = SYMBOLS } = options;
   if (options.mode === "memorable") {
     const words = sample(AGILE_WORDS, options.words);
@@ -84,7 +84,7 @@ function combinations(n, k) {
 }
 
 export function passwordPossibilities(options) {
-  validate(options);
+  validatePasswordOptions(options);
   const { allowedSymbols = SYMBOLS } = options;
   if (options.mode === "memorable") {
     const choices = options.separator === "random" ? allowedSymbols.length : 1;

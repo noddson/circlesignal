@@ -20,7 +20,9 @@ Open [password.html](http://localhost:4173/password.html) directly, or append `p
 
 - **Random** generates 1–128 characters. Set exact counts for digits and symbols. Uppercase and lowercase letters fill the other positions. The default is 24 characters with four digits and four symbols.
 - **Memorable** draws 1–24 words independently from the 18,325-word AgileWords list. The default is eight lowercase words with a fresh random symbol between each pair. **Mixed case** gives each whole word an independent 50% chance of being uppercase. A fixed separator is also available.
-- **Allowed symbols** controls the pool for both random characters and random separators. Clear the selection and choose individual symbols for sites with specific restrictions. A symbol may appear more than once.
+- **Allowed symbols** lets you choose separate sets for Random passwords and Memorable separators. Clear the selection and choose individual symbols for sites with specific restrictions. A symbol may appear more than once.
+
+The generator remembers the last mode and each mode’s last valid settings in this browser’s local storage. Reopening the page generates a fresh password. If storage is blocked, the settings last only until you close or reload the page.
 
 The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Mixed case adds one bit per word. Fixed separators and lowercase add no randomness.
 

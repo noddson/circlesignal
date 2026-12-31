@@ -1,15 +1,14 @@
 import { generatePassword, passwordPossibilities, SYMBOLS, WORD_COUNT } from "./password-generator.js";
+import { readPasswordSettings, writePasswordSettings } from "./password-settings.js";
 import { strengthSummary } from "./strength.js";
 
 const $ = (selector) => document.querySelector(selector);
 const password = $("#password");
 const problem = $("#problem");
 const copy = $("#copy");
-const visibility = $("#visibility");
 const picker = $("#picker");
 const counters = [...document.querySelectorAll('input[type="number"]')];
 let current = "";
-let concealed = false;
 let copyTimer;
 
 for (const symbol of SYMBOLS) {
@@ -20,8 +19,11 @@ for (const symbol of SYMBOLS) {
   picker.append(button);
 }
 
-function readOptions() {
-  const mode = $('input[name="mode"]:checked').value;
+const settings = readPasswordSettings();
+settings.random ??= readOptions("random");
+settings.memorable ??= readOptions("memorable");
+
+function readOptions(mode) {
   const allowedSymbols = [...picker.querySelectorAll('[aria-pressed="true"]')]
     .map(button => button.textContent).join("");
   if (mode === "memorable") {
@@ -35,6 +37,22 @@ function readOptions() {
     mode, allowedSymbols, length: $("#length").valueAsNumber,
     digits: $("#digits").valueAsNumber, symbols: $("#symbols").valueAsNumber,
   };
+}
+
+function restoreMode(mode) {
+  const options = settings[mode];
+  if (mode === "random") {
+    $("#length").value = options.length;
+    $("#digits").value = options.digits;
+    $("#symbols").value = options.symbols;
+  } else {
+    $("#words").value = options.words;
+    $(`input[name="case"][value="${options.wordCase}"]`).checked = true;
+    $("#separator").value = options.separator;
+  }
+  for (const button of picker.children) {
+    button.setAttribute("aria-pressed", options.allowedSymbols.includes(button.textContent));
+  }
 }
 
 function syncControls(options) {
@@ -61,14 +79,7 @@ function syncControls(options) {
 }
 
 function displayPassword() {
-  visibility.querySelector("span").textContent = concealed ? "Show" : "Hide";
-  $("#slash").toggleAttribute("hidden", !concealed);
-  password.classList.toggle("concealed", concealed);
   password.replaceChildren();
-  if (concealed && current) {
-    password.textContent = "••••••••••••";
-    return;
-  }
   // Keep each word and its separator together when a long phrase wraps.
   let container = password;
   for (const part of current.match(/[A-Za-z]+|[0-9]+|[^A-Za-z0-9]+/g) || []) {
@@ -124,8 +135,8 @@ function resetCopy() {
   $("#status").textContent = "";
 }
 
-function refresh() {
-  const options = readOptions();
+function refresh({ remember = false } = {}) {
+  const options = readOptions($('input[name="mode"]:checked').value);
   syncControls(options);
   resetCopy();
   current = "";
@@ -140,37 +151,37 @@ function refresh() {
   }
   $(".entropy").hidden = !current;
   password.hidden = !current;
-  copy.disabled = visibility.disabled = $("#regenerate").disabled = !current;
+  copy.disabled = $("#regenerate").disabled = !current;
   displayPassword();
+  if (remember && current) {
+    settings[options.mode] = options;
+    writePasswordSettings(options);
+  }
 }
 
 document.addEventListener("input", event => {
   if (event.target.type === "range") event.target.nextElementSibling.value = event.target.value;
-  refresh();
+  if (event.target.name === "mode") restoreMode(event.target.value);
+  refresh({ remember: true });
 });
 
 picker.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button) return;
   button.setAttribute("aria-pressed", button.getAttribute("aria-pressed") !== "true");
-  refresh();
+  refresh({ remember: true });
 });
 
 for (const action of [$("#all"), $("#none")]) {
   action.addEventListener("click", () => {
     for (const button of picker.children) button.setAttribute("aria-pressed", action.id === "all");
-    refresh();
+    refresh({ remember: true });
   });
 }
 
 $("#regenerate").addEventListener("click", () => {
   refresh();
   if (current) $("#status").textContent = "New password generated.";
-});
-
-visibility.addEventListener("click", () => {
-  concealed = !concealed;
-  displayPassword();
 });
 
 copy.addEventListener("click", async () => {
@@ -198,4 +209,6 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("pageshow", event => {
   if (event.persisted) refresh();
 });
+$(`input[name="mode"][value="${settings.mode}"]`).checked = true;
+restoreMode(settings.mode);
 refresh();

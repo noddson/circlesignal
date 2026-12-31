@@ -47,7 +47,7 @@
   <main>
     <p class="eyebrow">Privacy policy</p>
     <h1>Your data stays under your control.</h1>
-    <p class="updated">Effective and last updated: August 20, 2026</p>
+    <p class="updated">Effective August 20, 2026 · Last updated December 30, 2026</p>
 
     <div class="summary">
       <p><strong>In short:</strong> CircleSignal has no application account, advertising system, analytics service, or developer-operated backend. Cryptographic operations run in your browser. Unless you deliberately share a setup code, follow an external link, or use the optional Google Drive backup, the information you enter stays on your device.</p>
@@ -72,6 +72,7 @@
     <h2>3. Local browser storage</h2>
     <p>If you create and use the optional encrypted vault, saved channels, contact photos, counters, and proof state are encrypted with AES-256-GCM and stored in IndexedDB for the application’s browser origin. The persisted vault record also contains cryptographic metadata needed for decryption, such as version information, salts, initialization vectors, wrapped keys, and—if device unlock is configured—a passkey credential identifier and related non-secret parameters.</p>
     <p>The Simple mode preference is stored separately in LocalStorage and is not encrypted because it contains no channel or identity information. Without an unlocked vault and an explicit save choice, channel information remains in page memory and is normally lost when the page is closed or reloaded.</p>
+    <p>The standalone password generator remembers your selected mode, length, digit and symbol counts, word count, word case, separators and allowed symbols in this browser’s local storage. It never stores generated passwords. Choosing <strong>Copy password</strong> puts the current password on your system clipboard.</p>
     <p>You can remove the encrypted vault using the application’s two-step <strong>Purge vault</strong> control or by clearing site data in your browser. The purge confirmation can also revoke CircleSignal’s Google Drive access and can optionally delete its encrypted Drive backup before revocation. Clearing browser data, changing browsers, or changing devices may also remove the local vault. A passkey may remain listed by your operating system or passkey provider after the local vault is purged, but it cannot unlock a vault record that no longer exists.</p>
 
     <h2>4. Passkeys and device unlock</h2>
