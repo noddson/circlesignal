@@ -4,6 +4,10 @@ import test from "node:test";
 
 const workflow = readFileSync(".github/workflows/deploy-pages.yml", "utf8");
 
+test("Pages uploads the versioned static site", () => {
+  assert.match(workflow, /run: npm run build:pages[\s\S]*uses: actions\/upload-pages-artifact@[^\n]+\n\s+with:\s+path: dist\s/);
+});
+
 test("deployment actions use immutable commits and least-privilege checkout", () => {
   const actionReferences = [...workflow.matchAll(/\buses:\s+([^\s@]+)@([^\s#]+)/g)];
   const expectedActions = new Set([

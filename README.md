@@ -36,7 +36,11 @@ Select **ⓘ** beside the entropy estimate to see the CircleSignal strength rati
 
 Once a channel is available, **Simple mode** replaces the normal workspace with one large active code or proof phrase, the person's name and photo, and a visual list of the other available channels. The mode preference is stored in local browser storage for that origin. Pressing the camera icon opens the operating system's image picker; saved-channel photos are resized locally and stored inside the encrypted vault entry.
 
-`npm start` generates `version.json` before serving the app. Its displayed version is `YYYY.MM.<7-character Git commit>`, with `.d` appended when tracked files differ from `HEAD`. The footer links a valid generated version to that exact commit. CI or deployment builds can use `GITHUB_SHA` or `COMMIT_SHA`; `version.json` is a generated artifact and is not committed.
+## Build versions and deployment
+
+`npm start` generates `version.json` for the main app and `version-data.js` for the generator from the same commit. The generator loads the metadata as a local module so it can keep blocking network API calls. Both footers link `YYYY.MM.<7-character Git commit>` to that exact commit, with `.d` appended when tracked files differ from `HEAD`. A missing version leaves the generator usable. Both files are generated locally and ignored by Git.
+
+`npm run build:pages` prepares the static site in `dist/`. GitHub Pages publishes this directory. The build adds the commit SHA to the URLs of local stylesheets, scripts and their imports so new HTML loads fresh dependencies after a release. CI can supply `GITHUB_SHA` or `COMMIT_SHA`.
 
 ## Important security and liability limitations
 

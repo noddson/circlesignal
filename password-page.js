@@ -1,6 +1,7 @@
 import { generatePassword, passwordPossibilities, SYMBOLS, WORD_COUNT } from "./password-generator.js";
 import { bindPasswordActions } from "./password-actions.js";
 import { readPasswordSettings, writePasswordSettings } from "./password-settings.js";
+import { initializeVersionFooter, loadStaticBuildVersion } from "./build-version.js";
 import { strengthSummary } from "./strength.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -190,3 +191,4 @@ window.addEventListener("pageshow", event => {
 $(`input[name="mode"][value="${settings.mode}"]`).checked = true;
 restoreMode(settings.mode);
 refresh();
+initializeVersionFooter(loadStaticBuildVersion());

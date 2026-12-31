@@ -22,18 +22,33 @@ test("homepage trust labels and separators share one text element", () => {
   assert.match(html, /<div class="hero-trust">Private by design · Post-quantum-encryption ready · No account · Works offline<\/div>/);
 });
 
-test("the version footer uses a mobile-responsive disclosure", () => {
-  const html = readFileSync("index.html", "utf8");
-  const app = readFileSync("app.js", "utf8");
-  assert.match(html, /<details id="app-footer-disclosure" class="app-footer-disclosure">/);
-  assert.doesNotMatch(html, /class="app-footer-disclosure" open/);
-  assert.match(html, /<summary class="app-footer-summary">[\s\S]*<span id="app-version"/);
-  assert.match(html, /<span class="app-footer-chevron" aria-hidden="true">⌄<\/span>/);
-  assert.doesNotMatch(html, /View this version on GitHub/);
-  assert.match(app, /matchMedia\("\(max-width: 900px\)"\)/);
-  assert.match(app, /footer\.open = !compact\.matches/);
-  assert.match(app, /link\.textContent = version\.displayVersion/);
-  assert.match(app, /link\.addEventListener\("click", \(event\) => event\.stopPropagation\(\)\)/);
-  assert.match(app, /versionElement\.replaceChildren\(label, link\)/);
-  assert.match(app, /if \(compact\.matches\) footer\.open = !footer\.open/);
+test("the password generator shares the main app's responsive logo and names its local operation", () => {
+  const main = readFileSync("index.html", "utf8");
+  const generator = readFileSync("password.html", "utf8");
+  const brand = /<picture class="brand-mark-picture">[\s\S]*?<\/picture>/;
+  assert.match(generator, /href="brand-icon\.css"/);
+  assert.match(generator, brand);
+  const logo = html => html.match(brand)[0].replace(/>\s+</g, "><");
+  assert.equal(logo(generator), logo(main));
+  assert.match(generator, /class="privacy-pill"><i><\/i><span>Password generation runs on this device<\/span>/);
+});
+
+test("both pages use the shared responsive version footer", () => {
+  for (const file of ["index.html", "password.html"]) {
+    const html = readFileSync(file, "utf8");
+    assert.match(html, /<details id="app-footer-disclosure" class="app-footer-disclosure">/);
+    assert.doesNotMatch(html, /class="app-footer-disclosure" open/);
+    assert.match(html, /<summary class="app-footer-summary">[\s\S]*<span id="app-version"/);
+    assert.match(html, /<span class="app-footer-chevron" aria-hidden="true">⌄<\/span>/);
+    assert.doesNotMatch(html, /View this version on GitHub/);
+  }
+  assert.match(readFileSync("app.js", "utf8"), /initializeVersionFooter\(loadBuildVersion\(/);
+  assert.match(readFileSync("password-page.js", "utf8"), /initializeVersionFooter\(loadStaticBuildVersion\(/);
+  const footer = readFileSync("build-version.js", "utf8");
+  assert.match(footer, /matchMedia\("\(max-width: 900px\)"\)/);
+  assert.match(footer, /footer\.open = !compact\.matches/);
+  assert.match(footer, /link\.textContent = version\.displayVersion/);
+  assert.match(footer, /link\.addEventListener\("click", \(event\) => event\.stopPropagation\(\)\)/);
+  assert.match(footer, /versionElement\.replaceChildren\(label, link\)/);
+  assert.match(footer, /if \(compact\.matches\) footer\.open = !footer\.open/);
 });

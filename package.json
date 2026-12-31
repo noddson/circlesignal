@@ -6,6 +6,7 @@
   "scripts": {
     "build:crypto": "esbuild browser-crypto.mjs --bundle --format=esm --target=es2022 --external:crypto --minify --legal-comments=inline --outfile=vendor/browser-crypto.mjs",
     "generate:version": "node generate-version.mjs",
+    "build:pages": "node generate-version.mjs --pages",
     "start": "npm run generate:version && python3 -m http.server 4173",
     "test": "node --test",
     "validate:version": "node validate-version.mjs",

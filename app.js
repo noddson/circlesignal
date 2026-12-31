@@ -22,7 +22,7 @@ import { assessVaultPassword, generateVaultRecoveryCode } from "./vault-password
 import { readLockTimeout, writeLockTimeout } from "./lock-settings.js";
 import { GOOGLE_DRIVE_CLIENT_ID } from "./google-drive-config.js";
 import { createVaultBackupEnvelope, GoogleDriveVaultBackup } from "./google-drive.js";
-import { loadBuildVersion } from "./build-version.js";
+import { initializeVersionFooter, loadBuildVersion } from "./build-version.js";
 import { initialsForName, photoDataUrl, readSimpleModePreference, writeSimpleModePreference } from "./simple-mode.js";
 import { entropyBits, strengthOptionLabel, strengthSummary } from "./strength.js";
 import { appendAuditLog, AUDIT_ACTION_LABELS, AUDIT_ACTIONS, auditLogViewingEnabled, clearPendingAuditLog, clearVaultUnlockFailures, mergeAuditLogs, noteVaultUnlockFailure, readPendingAuditLog, writePendingAuditLog } from "./audit-log.js";
@@ -891,38 +891,6 @@ async function initializeVault() {
   updateVaultUI();
 }
 
-async function renderBuildVersion() {
-  const versionElement = $("#app-version");
-  if (!versionElement) return;
-
-  const version = await loadBuildVersion(window.location.href);
-  if (!version) return;
-
-  const label = document.createTextNode("Version: ");
-  const link = document.createElement("a");
-  link.href = version.githubCommitUrl;
-  link.textContent = version.displayVersion;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  link.title = version.fullSha;
-  link.addEventListener("click", (event) => event.stopPropagation());
-  versionElement.replaceChildren(label, link);
-}
-
-function initializeResponsiveFooter() {
-  const footer = $("#app-footer-disclosure");
-  if (!footer) return;
-  const compact = window.matchMedia("(max-width: 900px)");
-  const sync = () => { footer.open = !compact.matches; };
-  sync();
-  footer.querySelector("summary")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    if (compact.matches) footer.open = !footer.open;
-  });
-  if (typeof compact.addEventListener === "function") compact.addEventListener("change", sync);
-  else compact.addListener?.(sync);
-}
-
 async function applySelectedPhoto(input) {
   const file = input.files?.[0];
   input.value = "";
@@ -1669,4 +1637,6 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => secureLock("Encrypted vault securely locked"));
 ["pointerdown", "keydown", "touchstart"].forEach((eventName) => document.addEventListener(eventName, noteActivity, { passive: true }));
 
-updateStrengthOptions(); updateProofStrengthOptions(); updateScheme(); updateLockTimeoutCopy(); renderWorkspace(); initializeVault(); initializeResponsiveFooter(); renderBuildVersion(); tick(); setInterval(tick, 250);
+updateStrengthOptions(); updateProofStrengthOptions(); updateScheme(); updateLockTimeoutCopy(); renderWorkspace(); initializeVault();
+initializeVersionFooter(loadBuildVersion(window.location.href));
+tick(); setInterval(tick, 250);

@@ -1,5 +1,6 @@
 import { execSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { buildPages } from "./build-pages.mjs";
 
 function run(command) {
   return execSync(command, { encoding: "utf8" }).trim();
@@ -48,5 +49,8 @@ function generateVersionMetadata() {
 }
 
 const metadata = generateVersionMetadata();
-writeFileSync("./version.json", `${JSON.stringify(metadata, null, 2)}\n`, "utf8");
-console.log(`Generated version.json: ${metadata.displayVersion}`);
+const json = JSON.stringify(metadata, null, 2);
+writeFileSync("./version.json", `${json}\n`, "utf8");
+writeFileSync("./version-data.js", `export default ${json};\n`, "utf8");
+console.log(`Generated version.json and version-data.js: ${metadata.displayVersion}`);
+if (process.argv.includes("--pages")) buildPages("dist", metadata.fullSha);
