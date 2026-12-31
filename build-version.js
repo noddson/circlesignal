@@ -40,24 +40,8 @@ export async function loadStaticBuildVersion() {
   }
 }
 
-function keepFooterOpenOnDesktop(footer) {
-  const compact = window.matchMedia("(max-width: 900px)");
-  const sync = () => { footer.open = !compact.matches; };
-  sync();
-  footer.querySelector("summary")?.addEventListener("click", (event) => {
-    event.preventDefault();
-    if (compact.matches) footer.open = !footer.open;
-  });
-  if (typeof compact.addEventListener === "function") compact.addEventListener("change", sync);
-  else compact.addListener?.(sync);
-}
-
 export async function initializeVersionFooter(versionPromise) {
-  const footer = document.querySelector("#app-footer-disclosure");
-  if (!footer) return;
-  if (!footer.closest("[data-collapsible]")) keepFooterOpenOnDesktop(footer);
-
-  const versionElement = footer.querySelector("#app-version");
+  const versionElement = document.querySelector("#app-version");
   const version = await versionPromise;
   if (!versionElement || !version) return;
 
