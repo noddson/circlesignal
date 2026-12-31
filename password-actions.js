@@ -1,4 +1,5 @@
 const APPLE_PASSWORDS_KEY = "circle-signal-launch-apple-passwords";
+const OPEN_PASSWORDS_URL = "shortcuts://run-shortcut?name=Open%20Passwords";
 
 export function isAppleDevice({ userAgentData, platform, userAgent = "" }) {
   if (userAgentData?.platform) return /^(macOS|iOS|iPadOS)$/i.test(userAgentData.platform);
@@ -14,7 +15,6 @@ export function bindPasswordActions(window, getPassword) {
   const apple = $("#apple-passwords");
   const status = $("#status");
   const copyHelp = $("#copy-help");
-  const retry = $("#shortcut-retry");
   let timer;
   let request = 0;
 
@@ -24,7 +24,7 @@ export function bindPasswordActions(window, getPassword) {
     copy.disabled = !getPassword();
     apple.disabled = apple.hidden || copy.disabled;
     copy.querySelector("span").textContent = "Copy password";
-    copyHelp.hidden = retry.hidden = true;
+    copyHelp.hidden = true;
     status.textContent = "";
   }
 
@@ -51,11 +51,9 @@ export function bindPasswordActions(window, getPassword) {
       return;
     }
 
-    // The shortcut gets only its name. A direct tap can retry if navigation is blocked.
-    retry.hidden = false;
     try {
-      window.location.assign(retry.href);
-    } catch { /* The retry link remains available. */ }
+      window.location.assign(OPEN_PASSWORDS_URL);
+    } catch { /* The same button can try again if navigation is blocked. */ }
   }
 
   copy.addEventListener("click", copyPassword);

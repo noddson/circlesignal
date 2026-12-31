@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { bindPasswordActions, isAppleDevice } from "./password-actions.js";
 
@@ -26,14 +25,11 @@ function memoryStorage() {
 }
 
 function setup(platform = "MacIntel", localStorage = memoryStorage()) {
-  const html = readFileSync("password.html", "utf8");
-  const href = html.match(/id="shortcut-retry" href="([^"]+)"/)[1];
   const control = () => ({
     addEventListener(event, handler) { this[event] = () => handler({ currentTarget: this }); },
   });
   const copy = { ...control(), querySelector: () => copy.label, label: {} };
   const apple = { ...control(), hidden: true };
-  const retry = { href };
   const row = { hidden: true };
   const toggle = control();
   const done = control();
@@ -46,7 +42,7 @@ function setup(platform = "MacIntel", localStorage = memoryStorage()) {
   const elements = {
     "#apple-passwords": apple, "#copy": copy, "#status": {}, "#copy-help": failure,
     "#apple-setup-row": row, "#apple-setup": toggle, "#apple-setup-confirm": done,
-    "#apple-setup-dialog": dialog, "#shortcut-retry": retry, ".result": { classList: { toggle() {} } },
+    "#apple-setup-dialog": dialog, ".result": { classList: { toggle() {} } },
   };
   const calls = [];
   const clipboard = { writeText: async value => calls.push(value) };
@@ -62,7 +58,7 @@ function setup(platform = "MacIntel", localStorage = memoryStorage()) {
     setToggle(true);
     done.click();
   }
-  return { copy, apple, retry, failure, clipboard, location, calls, reset, row, toggle, dialog, done, setToggle, enable };
+  return { copy, apple, failure, clipboard, location, calls, reset, row, toggle, dialog, done, setToggle, enable };
 }
 
 test("only Done enables the Apple action and switching off clears the saved preference", () => {
@@ -100,7 +96,7 @@ test("Apple setup works in memory if browser storage is unavailable", () => {
 });
 
 test("only a completed Apple copy launches Open Passwords with no password input", async () => {
-  const { apple, clipboard, calls, retry, enable, setToggle } = setup();
+  const { apple, clipboard, calls, enable, setToggle } = setup();
   enable();
   assert.equal(apple.hidden, false);
   let finish;
@@ -110,9 +106,8 @@ test("only a completed Apple copy launches Open Passwords with no password input
   finish();
   await pending;
   assert.deepEqual(calls, ["example&?#", "shortcuts://run-shortcut?name=Open%20Passwords"]);
-  assert.equal(retry.hidden, false);
   setToggle(false);
-  assert.ok(apple.hidden && retry.hidden);
+  assert.ok(apple.hidden && apple.disabled);
 });
 
 test("ordinary copy stays local and non-Apple devices have no shortcut handler", async () => {
@@ -125,7 +120,7 @@ test("ordinary copy stays local and non-Apple devices have no shortcut handler",
 });
 
 test("failed and outdated copies never launch Shortcuts", async () => {
-  const { apple, clipboard, calls, setToggle, failure, retry, enable } = setup();
+  const { apple, clipboard, calls, setToggle, failure, enable } = setup();
   enable();
   clipboard.writeText = async () => { throw new Error("Denied"); };
   await apple.click();
@@ -135,16 +130,21 @@ test("failed and outdated copies never launch Shortcuts", async () => {
   setToggle(false);
   await pending;
   assert.deepEqual(calls, []);
-  assert.ok(failure.hidden && retry.hidden);
+  assert.ok(failure.hidden);
 });
 
-test("a blocked app launch keeps a manual retry available", async () => {
-  const { apple, location, retry, failure, reset, enable } = setup();
+test("the same Apple button copies again and retries a blocked shortcut launch", async () => {
+  const { apple, location, calls, failure, enable } = setup();
   enable();
-  location.assign = () => { throw new Error("Navigation blocked"); };
+  const launch = location.assign;
+  location.assign = url => {
+    launch(url);
+    throw new Error("Navigation blocked");
+  };
   await apple.click();
-  assert.equal(retry.hidden, false);
-  assert.ok(failure.hidden);
-  reset();
-  assert.ok(retry.hidden);
+  assert.ok(!apple.hidden && !apple.disabled && failure.hidden);
+  location.assign = launch;
+  await apple.click();
+  const attempt = ["example&?#", "shortcuts://run-shortcut?name=Open%20Passwords"];
+  assert.deepEqual(calls, [...attempt, ...attempt]);
 });

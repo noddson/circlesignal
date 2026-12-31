@@ -26,7 +26,7 @@ The generator remembers the last mode and each mode’s last valid settings in t
 
 On iPhone, iPad and Mac, turn on **Launch Apple Passwords** below **Allowed symbols** to see the setup instructions. In Shortcuts, create **Open Passwords** with one **Open App** action that opens **Passwords**. Select **Done** in the generator to show **Add to Apple Passwords** and remember your choice in this browser. Escape cancels setup. Turning the switch off hides the button and clears this preference without deleting the shortcut.
 
-**Add to Apple Passwords** copies the current password and runs the shortcut. The shortcut URL contains only the shortcut name. If the browser blocks the switch to Shortcuts, select **Run Open Passwords** to retry. You paste and save the password in the Passwords app.
+**Add to Apple Passwords** copies the current password and runs the shortcut. The shortcut URL contains only the shortcut name. If Passwords doesn’t open, select the same button again. You paste and save the password in the Passwords app.
 
 The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Mixed case adds one bit per word. Fixed separators and lowercase add no randomness.
 
