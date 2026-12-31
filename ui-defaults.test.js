@@ -33,6 +33,17 @@ test("the password generator shares the main app's responsive logo and names its
   assert.match(generator, /class="privacy-pill"><i><\/i><span>Password generation runs on this device<\/span>/);
 });
 
+test("only the generator lets users toggle the limitation on desktop", () => {
+  const generator = readFileSync("password.html", "utf8");
+  const main = readFileSync("index.html", "utf8");
+  const collapsible = /<footer class="app-footer" data-collapsible>/;
+  assert.match(generator, collapsible);
+  assert.doesNotMatch(main, collapsible);
+  assert.match(generator, /<span class="sr-only">Important limitation and details<\/span>/);
+  const footer = readFileSync("build-version.js", "utf8");
+  assert.match(footer, /if \(!footer\.closest\("\[data-collapsible\]"\)\) keepFooterOpenOnDesktop\(footer\)/);
+});
+
 test("both pages use the shared responsive version footer", () => {
   for (const file of ["index.html", "password.html"]) {
     const html = readFileSync(file, "utf8");

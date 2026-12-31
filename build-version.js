@@ -40,9 +40,7 @@ export async function loadStaticBuildVersion() {
   }
 }
 
-export async function initializeVersionFooter(versionPromise) {
-  const footer = document.querySelector("#app-footer-disclosure");
-  if (!footer) return;
+function keepFooterOpenOnDesktop(footer) {
   const compact = window.matchMedia("(max-width: 900px)");
   const sync = () => { footer.open = !compact.matches; };
   sync();
@@ -52,6 +50,12 @@ export async function initializeVersionFooter(versionPromise) {
   });
   if (typeof compact.addEventListener === "function") compact.addEventListener("change", sync);
   else compact.addListener?.(sync);
+}
+
+export async function initializeVersionFooter(versionPromise) {
+  const footer = document.querySelector("#app-footer-disclosure");
+  if (!footer) return;
+  if (!footer.closest("[data-collapsible]")) keepFooterOpenOnDesktop(footer);
 
   const versionElement = footer.querySelector("#app-version");
   const version = await versionPromise;
