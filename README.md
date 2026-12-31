@@ -19,10 +19,10 @@ All application code still runs in the browser. The local server only delivers t
 Open [password.html](http://localhost:4173/password.html) directly, or append `password.html` to the deployed site’s base URL. The generator has no link on the CircleSignal home page. It runs locally after loading and never reads the vault, saves passwords or sends them to a server. **Copy password** puts the current password on the system clipboard.
 
 - **Random** generates 1–128 characters. Set exact counts for digits and symbols. Uppercase and lowercase letters fill the other positions. The default is 24 characters with four digits and four symbols.
-- **Memorable** draws 1–24 words independently from the 18,325-word AgileWords list. Select lowercase or uppercase for the whole password. By default, the generator picks eight words and a fresh random symbol between each pair. A fixed separator is also available.
+- **Memorable** draws 1–24 words independently from the 18,325-word AgileWords list. The default is eight lowercase words with a fresh random symbol between each pair. **Mixed case** gives each whole word an independent 50% chance of being uppercase. A fixed separator is also available.
 - **Allowed symbols** controls the pool for both random characters and random separators. Clear the selection and choose individual symbols for sites with specific restrictions. A symbol may appear more than once.
 
-The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Fixed separators and user-selected case add no randomness.
+The generator uses Web Crypto randomness with rejection sampling. It shuffles random character passwords uniformly. The entropy estimate rounds down the base-2 logarithm of the number of possible outputs for the chosen settings. This includes the possible placements of each character type or the independent separator choices between words. Mixed case adds one bit per word. Fixed separators and lowercase add no randomness.
 
 ## Simple mode
 

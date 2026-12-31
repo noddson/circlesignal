@@ -4,7 +4,7 @@ import { generatePassword, passwordEntropy, SYMBOLS } from "./password-generator
 import { AGILE_WORDS } from "./vendor/agile-words.js";
 
 const random = { mode: "random", length: 24, digits: 4, symbols: 4 };
-const memorable = { mode: "memorable", words: 6, uppercase: false, separator: "-" };
+const memorable = { mode: "memorable", words: 6, wordCase: "lower", separator: "-" };
 
 test("random passwords contain the exact requested counts, including zero and full-length counts", () => {
   for (const [length, digits, symbols] of [[1, 0, 0], [24, 4, 3], [12, 5, 7], [16, 16, 0], [128, 0, 128]]) {
@@ -47,17 +47,40 @@ test("the generator's AgileWords list has 18,325 unique lowercase words", () => 
   assert.ok(AGILE_WORDS.every(word => /^[a-z]{3,8}$/.test(word)));
 });
 
-test("memorable passwords use only dictionary words in the chosen case", () => {
+test("lowercase passwords use the requested number of dictionary words", () => {
   const dictionary = new Set(AGILE_WORDS);
-  for (const [words, uppercase, separator] of [[1, true, "-"], [6, false, " "], [8, true, "."], [24, false, "_"]]) {
-    const settings = { mode: "memorable", words, uppercase, separator };
+  for (const [words, separator] of [[1, "-"], [6, " "], [8, "."], [24, "_"]]) {
+    const settings = { ...memorable, words, separator };
     const parts = generatePassword(settings).split(separator);
     assert.equal(parts.length, words);
-    for (const word of parts) {
-      assert.match(word, uppercase ? /^[A-Z]+$/ : /^[a-z]+$/);
-      assert.ok(dictionary.has(word.toLowerCase()));
-    }
+    for (const word of parts) assert.ok(dictionary.has(word));
     assert.equal(passwordEntropy(settings), Math.floor(Math.log2(18325) * words));
+  }
+});
+
+test("mixed case independently chooses uppercase or lowercase for each whole word", (t) => {
+  const options = { ...memorable, words: 2, wordCase: "mixed", separator: "random", allowedSymbols: "!@" };
+  const draws = [];
+  t.mock.method(crypto, "getRandomValues", values => {
+    assert.ok(draws.length, "Unexpected random draw");
+    return values.fill(draws.shift());
+  });
+  for (const [first, second, expected] of [
+    [0, 1, "aardvark@ABACI"], [1, 0, "AARDVARK@abaci"],
+    [0, 0, "aardvark@abaci"], [1, 1, "AARDVARK@ABACI"],
+  ]) {
+    draws.push(0, 1, 1, first, second);
+    assert.equal(generatePassword(options), expected);
+    assert.equal(draws.length, 0);
+  }
+});
+
+test("mixed case adds one bit per word with fixed or random separators", () => {
+  for (const words of [1, 6, 24]) {
+    for (const separator of ["-", "random"]) {
+      const options = { ...memorable, words, separator, allowedSymbols: "@#!" };
+      assert.equal(passwordEntropy({ ...options, wordCase: "mixed" }), passwordEntropy(options) + words);
+    }
   }
 });
 
@@ -87,7 +110,7 @@ test("generation and entropy reject invalid or impossible settings", () => {
     { ...random, allowedSymbols: "" }, { ...random, allowedSymbols: "!!" },
     { ...random, allowedSymbols: "a" }, { ...random, allowedSymbols: "3" },
     { ...memorable, words: 0 }, { ...memorable, words: 25 }, { ...memorable, words: 2.5 },
-    { ...memorable, uppercase: "false" }, { ...memorable, separator: "abc" },
+    { ...memorable, wordCase: "upper" }, { ...memorable, separator: "abc" },
     { ...memorable, separator: "random", allowedSymbols: "" },
   ]) {
     assert.throws(() => generatePassword(settings));

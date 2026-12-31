@@ -26,7 +26,7 @@ function readOptions() {
   if (mode === "memorable") {
     return {
       mode, allowedSymbols, words: $("#words").valueAsNumber,
-      uppercase: $('input[name="case"]:checked').value === "upper",
+      wordCase: $('input[name="case"]:checked').value,
       separator: $("#separator").value,
     };
   }
@@ -91,7 +91,10 @@ function explain(options) {
   const separator = options.separator === "random" && options.words > 1
     ? `Each gap gets an independent choice from ${options.allowedSymbols.length} allowed symbols.`
     : "A fixed separator adds no entropy.";
-  return `Each word comes from ${WORD_COUNT.toLocaleString("en-US")} AgileWords entries, adding about ${Math.log2(WORD_COUNT).toFixed(2)} bits. ${separator} The selected case adds no entropy.`;
+  const casing = options.wordCase === "mixed"
+    ? "Each word independently has a 50% chance of being uppercase, adding one bit per word."
+    : "Keeping every word lowercase adds no entropy.";
+  return `Each word comes from ${WORD_COUNT.toLocaleString("en-US")} AgileWords entries, adding about ${Math.log2(WORD_COUNT).toFixed(2)} bits. ${casing} ${separator}`;
 }
 
 function resetCopy() {

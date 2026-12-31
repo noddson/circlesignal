@@ -18,12 +18,12 @@ function validateSymbols(allowedSymbols, count) {
   }
 }
 
-function validate({ mode, length, digits, symbols, allowedSymbols = SYMBOLS, words, uppercase, separator }) {
+function validate({ mode, length, digits, symbols, allowedSymbols = SYMBOLS, words, wordCase, separator }) {
   if (mode === "memorable") {
     if (!Number.isInteger(words) || words < 1 || words > 24) {
       throw new RangeError("Choose a whole number of words from 1 to 24.");
     }
-    if (typeof uppercase !== "boolean" || !["random", " ", "-", ".", "_"].includes(separator)) {
+    if (!["lower", "mixed"].includes(wordCase) || !["random", " ", "-", ".", "_"].includes(separator)) {
       throw new RangeError("Choose a word case and separator.");
     }
     if (separator === "random") validateSymbols(allowedSymbols, words - 1);
@@ -54,8 +54,10 @@ export function generatePassword(options) {
     const separators = options.separator === "random"
       ? sample(allowedSymbols, words.length - 1)
       : Array(words.length - 1).fill(options.separator);
-    const phrase = words.map((word, index) => word + (separators[index] ?? "")).join("");
-    return options.uppercase ? phrase.toUpperCase() : phrase;
+    return words.map((word, index) => {
+      const uppercase = options.wordCase === "mixed" && randomIndex(2) === 1;
+      return (uppercase ? word.toUpperCase() : word) + (separators[index] ?? "");
+    }).join("");
   }
 
   const { length, digits, symbols } = options;
@@ -85,7 +87,8 @@ export function passwordEntropy(options) {
   const { allowedSymbols = SYMBOLS } = options;
   if (options.mode === "memorable") {
     const choices = options.separator === "random" ? allowedSymbols.length : 1;
-    const possibilities = BigInt(WORD_COUNT) ** BigInt(options.words)
+    const casesPerWord = options.wordCase === "mixed" ? 2 : 1;
+    const possibilities = BigInt(WORD_COUNT * casesPerWord) ** BigInt(options.words)
       * BigInt(choices) ** BigInt(options.words - 1);
     return possibilities.toString(2).length - 1;
   }
